@@ -3667,7 +3667,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get linkFirstPairHint =>
-      '先在手机上安装 Sshairy。在电脑上开启互联，点击“配对新设备”，再用手机端的“扫码配对电脑”扫描二维码。';
+      '先在手机上安装 Sshairy。在此启用电脑互联，点击“配对新设备”，再用手机端的“扫码配对电脑”扫描二维码。';
 
   @override
   String get linkOnline => '已连接';
@@ -4018,7 +4018,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get syncSetupHint =>
-      '可选。使用自己的 WebDAV 存储在多台设备间同步主机、片段和部分设置。只在本机使用 Airy 可以跳过。';
+      '可选。使用自己的 WebDAV 存储在多台设备间同步主机、片段和部分设置。只在本机使用 Sshairy 可以跳过。';
 
   @override
   String get syncFolder => '远程目录';

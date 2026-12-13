@@ -7535,7 +7535,7 @@ abstract class AppLocalizations {
   /// No description provided for @syncSetupHint.
   ///
   /// In en, this message translates to:
-  /// **'Optional. Use your own WebDAV storage to sync hosts, snippets and selected settings across devices. Airy works without sync.'**
+  /// **'Optional. Use your own WebDAV storage to sync hosts, snippets and selected settings across devices. Sshairy works without sync.'**
   String get syncSetupHint;
 
   /// No description provided for @syncFolder.

@@ -4211,7 +4211,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get syncSetupHint =>
-      'Optional. Use your own WebDAV storage to sync hosts, snippets and selected settings across devices. Airy works without sync.';
+      'Optional. Use your own WebDAV storage to sync hosts, snippets and selected settings across devices. Sshairy works without sync.';
 
   @override
   String get syncFolder => 'Remote folder';
