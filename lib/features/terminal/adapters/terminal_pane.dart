@@ -740,10 +740,7 @@ class _TerminalPaneState extends ConsumerState<TerminalPane> with WidgetsBinding
                     _endTouch(event);
                   },
                   child: ScrollConfiguration(
-                    // Both xterm's history and its application-scroll view use this configuration.
-                    behavior: widget.compact
-                        ? const AppScrollBehavior(gutter: 0).copyWith(dragDevices: const {PointerDeviceKind.trackpad})
-                        : const AppScrollBehavior(gutter: 0),
+                    behavior: const AppScrollBehavior(gutter: 0),
                     child: TerminalView(
                       _terminal,
                       key: _view,
@@ -753,6 +750,9 @@ class _TerminalPaneState extends ConsumerState<TerminalPane> with WidgetsBinding
                       onKeyEvent: _onKey,
                       // iOS sends no Backspace key for an empty input field, so the editing text keeps two spaces to delete.
                       deleteDetection: isIosPlatform,
+                      // On mobile, screen swipes only scroll the viewport (or send wheel reports when an app opts in);
+                      // never simulate Up/Down arrow keys, which cycle shell history inside screen/tmux alt buffers.
+                      simulateScroll: !widget.compact,
                       padding: widget.compact
                           ? const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm)
                           : const EdgeInsets.all(Space.sm),
@@ -970,7 +970,6 @@ class _TerminalPaneState extends ConsumerState<TerminalPane> with WidgetsBinding
                     onToggleShift: _toggleTouchShift,
                     onLockShift: _lockTouchShift,
                     onSendSequence: _sendTouchSequence,
-                    onScrollLines: _scrollFromJoystick,
                     onPaste: () => unawaited(_paste()),
                     onOpenComposer: _showComposer,
                     onOpenSearch: () => setState(() => _searching = !_searching),
@@ -1031,31 +1030,6 @@ class _TerminalPaneState extends ConsumerState<TerminalPane> with WidgetsBinding
     } on Object {
       return null;
     }
-  }
-
-  void _scrollFromJoystick(int lines) {
-    final render = _view.currentState?.renderTerminal;
-    if (render == null || !render.hasSize || !_scroll.hasClients) return;
-    final alternateScreen = _terminal.isUsingAltBuffer;
-    if ((alternateScreen || _terminal.mouseMode.reportScroll) &&
-        !_controller.suspendedPointerInputs &&
-        _controller.pointerInput.inputs.contains(PointerInput.scroll)) {
-      final up = lines < 0;
-      final button = up ? TerminalMouseButton.wheelUp : TerminalMouseButton.wheelDown;
-      final pointer = render.size.center(Offset.zero);
-      for (; lines != 0; lines += up ? 1 : -1) {
-        if (render.mouseEvent(button, TerminalMouseButtonState.down, pointer)) continue;
-        if (!alternateScreen) break;
-        _terminal.keyInput(up ? TerminalKey.arrowUp : TerminalKey.arrowDown);
-      }
-    }
-    if (alternateScreen || lines == 0) return;
-    final position = _scroll.position;
-    final target = (position.pixels + lines * render.lineHeight).clamp(
-      position.minScrollExtent,
-      position.maxScrollExtent,
-    );
-    position.jumpTo(target);
   }
 
   /// Scrolls so buffer row [y] sits in the middle of the view.

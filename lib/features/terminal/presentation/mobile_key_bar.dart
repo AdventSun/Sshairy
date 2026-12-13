@@ -43,7 +43,6 @@ class MobileTerminalKeyBar extends StatefulWidget {
     this.onToggleShift,
     this.onLockShift,
     required this.onSendSequence,
-    required this.onScrollLines,
     required this.onPaste,
     required this.onOpenComposer,
     required this.onOpenSearch,
@@ -70,7 +69,6 @@ class MobileTerminalKeyBar extends StatefulWidget {
   final VoidCallback? onToggleShift;
   final VoidCallback? onLockShift;
   final ValueChanged<String> onSendSequence;
-  final ValueChanged<int> onScrollLines;
   final VoidCallback onPaste;
   final VoidCallback onOpenComposer;
   final VoidCallback onOpenSearch;
@@ -386,11 +384,7 @@ class _MobileTerminalKeyBarState extends State<MobileTerminalKeyBar> {
                   child: _TrackpadChip(
                     key: const ValueKey('touch-key-trackpad'),
                     tooltip: l.mobileTrackpad,
-                    onMoveCursor: _send,
-                    onScrollLines: (lines) {
-                      _haptic();
-                      widget.onScrollLines(lines);
-                    },
+                    onStep: _send,
                   ),
                 ),
                 VerticalDivider(width: 1, indent: 8, endIndent: 8, color: scheme.outlineVariant.withValues(alpha: .45)),
@@ -475,13 +469,12 @@ class _MobileTerminalKeyBarState extends State<MobileTerminalKeyBar> {
   }
 }
 
-/// Locks onto the first axis that crosses the step distance, keeping scroll gestures out of shell input.
+/// Hold and drag to simulate Up/Down/Left/Right arrow keys in all 4 directions.
 class _TrackpadChip extends StatefulWidget {
-  const _TrackpadChip({super.key, required this.tooltip, required this.onMoveCursor, required this.onScrollLines});
+  const _TrackpadChip({super.key, required this.tooltip, required this.onStep});
 
   final String tooltip;
-  final ValueChanged<String> onMoveCursor;
-  final ValueChanged<int> onScrollLines;
+  final ValueChanged<String> onStep;
 
   @override
   State<_TrackpadChip> createState() => _TrackpadChipState();
@@ -489,32 +482,30 @@ class _TrackpadChip extends StatefulWidget {
 
 class _TrackpadChipState extends State<_TrackpadChip> {
   static const _stepPx = 14.0;
-  var _travel = Offset.zero;
-  Axis? _axis;
+  var _dx = 0.0;
+  var _dy = 0.0;
   var _active = false;
 
   void _onPanStart(DragStartDetails _) {
-    _travel = Offset.zero;
-    _axis = null;
+    _dx = 0;
+    _dy = 0;
     setState(() => _active = true);
   }
 
   void _onPanUpdate(DragUpdateDetails d) {
-    _travel += d.delta;
-    if (_axis == null && (_travel.dx.abs() >= _stepPx || _travel.dy.abs() >= _stepPx)) {
-      _axis = _travel.dy.abs() >= _travel.dx.abs() ? Axis.vertical : Axis.horizontal;
-    }
-    final vertical = _axis == Axis.vertical;
-    final distance = vertical ? _travel.dy : _travel.dx;
-    final steps = distance ~/ _stepPx;
-    if (_axis == null || steps == 0) return;
-    final remainder = distance - steps * _stepPx;
-    _travel = vertical ? Offset(0, remainder) : Offset(remainder, 0);
-    if (vertical) {
-      widget.onScrollLines(steps);
-    } else {
-      for (var step = 0; step < steps.abs(); step++) {
-        widget.onMoveCursor(steps < 0 ? '\x1b[D' : '\x1b[C');
+    _dx += d.delta.dx;
+    _dy += d.delta.dy;
+    while (_dx.abs() >= _stepPx || _dy.abs() >= _stepPx) {
+      if (_dx.abs() >= _dy.abs()) {
+        final right = _dx > 0;
+        _dx += right ? -_stepPx : _stepPx;
+        if (_dy.abs() < _stepPx / 2) _dy = 0;
+        widget.onStep(right ? '\x1b[C' : '\x1b[D');
+      } else {
+        final down = _dy > 0;
+        _dy += down ? -_stepPx : _stepPx;
+        if (_dx.abs() < _stepPx / 2) _dx = 0;
+        widget.onStep(down ? '\x1b[B' : '\x1b[A');
       }
     }
   }
@@ -525,30 +516,26 @@ class _TrackpadChipState extends State<_TrackpadChip> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final palette = BrandPalette.of(context);
-    return Semantics(
-      onScrollUp: () => widget.onScrollLines(-1),
-      onScrollDown: () => widget.onScrollLines(1),
-      child: Tooltip(
-        message: widget.tooltip,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: GestureDetector(
-            onPanStart: _onPanStart,
-            onPanUpdate: _onPanUpdate,
-            onPanEnd: _onPanEnd,
-            onPanCancel: () => setState(() => _active = false),
-            child: AnimatedContainer(
-              duration: Motion.of(context, Motion.quick),
-              curve: Motion.move,
-              constraints: const BoxConstraints(minWidth: 42),
-              padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-              decoration: BoxDecoration(
-                color: _active ? palette.primary : scheme.surfaceContainerHigh,
-                borderRadius: BorderRadius.circular(Radii.control),
-              ),
-              alignment: Alignment.center,
-              child: Icon(AppIcons.open_with_rounded, size: 16, color: _active ? scheme.onPrimary : palette.primary),
+    return Tooltip(
+      message: widget.tooltip,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: GestureDetector(
+          onPanStart: _onPanStart,
+          onPanUpdate: _onPanUpdate,
+          onPanEnd: _onPanEnd,
+          onPanCancel: () => setState(() => _active = false),
+          child: AnimatedContainer(
+            duration: Motion.of(context, Motion.quick),
+            curve: Motion.move,
+            constraints: const BoxConstraints(minWidth: 42),
+            padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+            decoration: BoxDecoration(
+              color: _active ? palette.primary : scheme.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(Radii.control),
             ),
+            alignment: Alignment.center,
+            child: Icon(AppIcons.open_with_rounded, size: 16, color: _active ? scheme.onPrimary : palette.primary),
           ),
         ),
       ),
