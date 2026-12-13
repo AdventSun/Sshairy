@@ -259,7 +259,9 @@ class _ConversationAccess {
   int revision;
   final grants = <HostId, String?>{};
 
-  /// User-granted local roots, memory only (docs/AI.md §7.1).
+  final automaticFiles = <String>{};
+
+  /// Session-local roots, memory only (docs/AI.md §7.1).
   final localGrants = <String, LocalGrant>{};
 
   /// Exact commands allowed for this conversation, keyed with their host route; memory only.
@@ -380,6 +382,10 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
 
   /// Main model requests between pauses for the user's go-ahead; 0 or null never pauses.
   final int Function()? pauseSteps;
+  bool _skipApprovals = false;
+  bool get _unattended => _skipApprovals && permissionMode == AgentPermissionMode.auto;
+  int _automaticRevision = 0;
+  final _automaticHosts = <HostId, String?>{};
 
   /// Tool calls run from one model reply; null uses [defaultToolBatch].
   final int Function()? toolBatch;
@@ -463,7 +469,9 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
   /// pending approval, are not revisited; the next authorization uses the new value.
   void setPermissionMode(AgentPermissionMode mode) {
     if (_disposed || _scope == null || permissionMode == mode) return;
+    final leavingAutomatic = _unattended;
     _permissionMode = mode;
+    if (leavingAutomatic) _clearAutomaticAccess();
     _emit();
   }
 
@@ -782,6 +790,11 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
     _deniedScreens.clear();
     _sharedTerminals.clear();
     _jobs.clear();
+    if (_unattended) {
+      _automaticHosts.clear();
+    } else {
+      _clearAutomaticAccess();
+    }
     _grantedThisTurn.clear();
     _deniedHosts.clear();
     _usedHostRoutes.clear();
@@ -809,6 +822,7 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
     } else if (existing.destination != _profile!.identity || existing.revision != _configRevision) {
       existing.grants.clear();
       existing.localGrants.clear();
+      existing.automaticFiles.clear();
       existing.destination = _profile!.identity;
       existing.revision = _configRevision;
     }
@@ -912,7 +926,7 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
       while (true) {
         _check();
         final pause = pauseSteps?.call() ?? 0;
-        if (pause > 0 && sincePause >= pause) {
+        if (!_unattended && pause > 0 && sincePause >= pause) {
           await _pauseForUser(cancel);
           sincePause = 0;
         }
@@ -1073,9 +1087,13 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
           _phase(AgentPhase.executing);
           Result<Object?> result;
           try {
+            final revision = _automaticRevision;
+            final request = _unattended
+                ? context.withAuthorization(() => revision == _automaticRevision, unattended: true)
+                : context;
             result = id == null || !permitted
                 ? const Err(AppError('notExposed'))
-                : await dispatcher.dispatch(id, call.arguments, context);
+                : await dispatcher.dispatch(id, call.arguments, request);
             if (result case Err(:final error)) execution.failure = error.code;
             if (execution.output == null) {
               execution.state = cancel.isCancelled
@@ -1237,18 +1255,18 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
       'A host\'s system is what the monitor last read, such as its distribution and package manager. '
       'currentTerminal contains the safe bounded context of the exact terminal focused when the user sent this message. '
       'terminal_history_read defaults to that frozen window. terminal_list lists open connected sessions, including background tabs, splits and local shells. '
-      'Reading any other session always needs explicit user approval in all four modes, even another shell on the same host. Focus changes do not grant access. '
-      'terminal_screen_read shows only visible lines and always needs fresh user approval in every mode. '
+      'The client enforces window permissions, even for another shell on the same host. Focus changes do not grant access. '
+      'terminal_screen_read shows only visible lines and is authorized separately. '
       'Window reading grants no host connection, command execution or local file access. Do not request commands just to reread existing terminal records. '
       'Terminal history is bounded and may mix background output; unavailable results and absent exit codes are unknown, never proof of success. '
       'Approval of a read or command also permits use of its bounded result, with no second output-sharing approval. '
       'diagnostics_collect supports systemSummary, storageCapacity, processSummary, listeningPorts and serviceStates; use these for read-only inspection. '
       'For diagnosis, prefer fixed diagnostics first; request a shell command only when one concrete fact is missing and the command distinguishes hypotheses. '
-      'All modes require a separate local first-use confirmation for each other host in this conversation before connecting or probing it. '
+      'The client authorizes each host before connecting or probing it. '
       'The initial defaultHost is implicitly authorized only for its unchanged binding. focusedHost is the current terminal context, not a grant for a new host. '
       'Use focusedHost for requests about the current terminal, otherwise defaultHost when appropriate. '
       'host_list lists all saved aliases (and on desktop, the local target "local" with its available shells such as pwsh, powershell, cmd or posix) without granting access; call it to identify targets. '
-      'You may operate the local computer ("local") and remote SSH hosts when the user asks or the task requires it; local code asks for each unapproved target. '
+      'You may operate the local computer ("local") and remote SSH hosts when the user asks or the task requires it; local policy controls approval. '
       'On Windows targets use Windows absolute paths for cwd (for example D:\\Projects) and optionally choose shell (powershell, pwsh or cmd; defaults to the focused local terminal shell or PowerShell). On POSIX targets use absolute paths starting with /. '
       'When no target is specified and there is no default, or aliases are ambiguous, ask the user rather than guess a host. '
       'Never choose the first or only host merely because it is available. '
@@ -1301,7 +1319,7 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
           {
             ...agentTerminalMetadata(session),
             'current': session.sessionId == _defaultTerminal,
-            'requiresApproval': !_readableTerminals.contains(session.sessionId),
+            'requiresApproval': !_unattended && !_readableTerminals.contains(session.sessionId),
           },
       ],
       'total': sessions.length,
@@ -1313,7 +1331,7 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
     _check();
     final session = _terminal(args);
     if (session == null) return const Err(AppError('outsideScope'));
-    if (!_readableTerminals.contains(session.sessionId)) return const Err(AppError('denied'));
+    if (!_unattended && !_readableTerminals.contains(session.sessionId)) return const Err(AppError('denied'));
     return Ok(_terminalData(session));
   }
 
@@ -1339,7 +1357,28 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
     return _availableHosts.any((entry) => entry.id == host) ? host : null;
   }
 
+  void setSkipApprovals(bool enabled) {
+    if (_skipApprovals == enabled) return;
+    _skipApprovals = enabled;
+    if (!enabled) {
+      _clearAutomaticAccess();
+      _emit();
+    }
+  }
+
+  void _clearAutomaticAccess() {
+    _automaticRevision++;
+    _automaticHosts.clear();
+    for (final access in {..._conversationAccess.values, ?_access}) {
+      for (final id in access.automaticFiles) {
+        access.localGrants.remove(id);
+      }
+      access.automaticFiles.clear();
+    }
+  }
+
   bool _hostGranted(HostId host) {
+    if (_unattended && _automaticHosts.containsKey(host) && _automaticHosts[host] == hostRoutes()[host]) return true;
     final access = _access;
     return access != null &&
         access.grants.containsKey(host) &&
@@ -1352,6 +1391,10 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
     if (_hostGranted(host)) return null;
     if (!_hostsListed && !_scope!.hosts.contains(host)) return const Err(AppError('hostSelectionRequired'));
     if (_deniedHosts.contains(host)) return const Err(AppError('denied'));
+    if (_unattended) {
+      _automaticHosts[host] = hostRoutes()[host];
+      return null;
+    }
     final route = _pendingHostRoute = hostRoutes()[host];
     final entry = _availableHosts.firstWhere((entry) => entry.id == host);
     final pending = hostApproval = AgentHostApproval(host, _bounded(entry.label, 256), _scope!.conversationId);
@@ -1502,7 +1545,7 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
         if (terminalHistory?.isCurrent(session) != true) return const Err(AppError('scopeChanged'));
         if (_readableTerminals.contains(session.sessionId)) return const Ok(null);
         if (_deniedTerminals.contains(session.sessionId)) return const Err(AppError('denied'));
-        // Crossing a window boundary always needs the user, including review and auto modes.
+        if (_unattended) return const Ok(null);
         final pending = approval = AgentApproval(_bounded(session.label, 256), '', '', capability.id);
         final result = _approvalResult = Completer<bool>();
         _phase(AgentPhase.awaitingApproval);
@@ -1535,7 +1578,6 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
           return const Err(AppError('denied'));
         }
         _prepared[context.operationId] = _Prepared(null, binding);
-        // Screen content is more sensitive than history: a person decides every read, in every mode.
         final outcome = await _approveAction(_bounded(session.label, 256), '', '', capability, alwaysAsk: true);
         currentTurn();
         if (terminalHistory?.isCurrent(session) != true) return const Err(AppError('scopeChanged'));
@@ -1692,7 +1734,7 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
       if (capability.id == 'agent.terminalHistory') {
         final session = _terminal(args);
         return session != null &&
-                _readableTerminals.contains(session.sessionId) &&
+                (_unattended || _readableTerminals.contains(session.sessionId)) &&
                 terminalHistory?.isCurrent(session) == true
             ? const Ok(null)
             : const Err(AppError('scopeChanged'));
@@ -2554,7 +2596,7 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
           ])
         : null;
     if (remember != null && access!.approvals.contains(remember)) return _ApprovalOutcome.approved;
-    if (!alwaysAsk && permissionMode == AgentPermissionMode.auto) return _ApprovalOutcome.approved;
+    if (_unattended || (!alwaysAsk && permissionMode == AgentPermissionMode.auto)) return _ApprovalOutcome.approved;
     if (!alwaysAsk && permissionMode == AgentPermissionMode.review) {
       final decision = await _review({
         'kind': 'access',
@@ -2712,6 +2754,7 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
 
   /// Withdraws a grant at once; a call already holding it fails its next authorization check.
   void revokeLocalGrant(String? conversationId, String grantId) {
+    _conversationAccess[conversationId]?.automaticFiles.remove(grantId);
     if (_conversationAccess[conversationId]?.localGrants.remove(grantId) != null) _emit();
   }
 
@@ -2739,17 +2782,22 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
     final requestedPath = args['path'] as String?;
     final key = jsonEncode([requestedPath ?? purpose, directory, write]);
     if (_deniedLocalRequests.contains(key) || localAccessRequest != null) return const Err(AppError('denied'));
-    final pending = localAccessRequest = AgentLocalAccessRequest(
-      purpose,
-      directory: directory,
-      write: write,
-      conversationId: _scope?.conversationId,
-      path: requestedPath,
-    );
-    final result = _localAccessResult = Completer<String?>();
-    _phase(AgentPhase.awaitingApproval);
+    final automatic = _unattended;
+    final revision = _automaticRevision;
+    if (automatic && requestedPath == null) return const Err(AppError('invalidArgument'));
+    final pending = automatic
+        ? null
+        : localAccessRequest = AgentLocalAccessRequest(
+            purpose,
+            directory: directory,
+            write: write,
+            conversationId: _scope?.conversationId,
+            path: requestedPath,
+          );
+    final result = automatic ? null : _localAccessResult = Completer<String?>();
+    if (!automatic) _phase(AgentPhase.awaitingApproval);
     try {
-      final path = await _decision<String?>(result.future, null, cancel: token);
+      final path = automatic ? requestedPath : await _decision<String?>(result!.future, null, cancel: token);
       _checkTurn(token, owner);
       if (path == null || path.isEmpty) {
         _deniedLocalRequests.add(key);
@@ -2766,6 +2814,10 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
         write: write,
         pinned: true,
       );
+      if (automatic) {
+        if (!_unattended || revision != _automaticRevision) return const Err(AppError('scopeChanged'));
+        _access!.automaticFiles.add(grant.id);
+      }
       _access!.localGrants[grant.id] = grant;
       return Ok(grant.description);
     } finally {

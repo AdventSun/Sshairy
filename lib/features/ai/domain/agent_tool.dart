@@ -34,7 +34,7 @@ const agentTools = <AgentTool>[
   AgentTool(
     'host_list',
     'agent.hosts',
-    'List saved host IDs and aliases (plus the local desktop target "local" with its available shells when running on desktop) in pages with hosts, total and nextOffset. Continue using offset=nextOffset to see all hosts. Listing grants no operation permission; another host needs local conversation approval before any connection or execution.',
+    'List saved host IDs and aliases (plus the local desktop target "local" with its available shells when running on desktop) in pages with hosts, total and nextOffset. Continue using offset=nextOffset to see all hosts. Listing grants no operation permission; the client checks access to each target before connection or execution.',
     readOnly: true,
     approval: false,
   ),
@@ -47,14 +47,14 @@ const agentTools = <AgentTool>[
   AgentTool(
     'terminal_history_read',
     'agent.terminalHistory',
-    'Read known directory, prompt status and recent commands with bounded paired results from one existing terminal. Omit sessionId for the current window frozen when the user sent the message. Every other window needs explicit local approval in all modes. Does not connect or execute.',
+    'Read known directory, prompt status and recent commands with bounded paired results from one existing terminal. Omit sessionId for the current window frozen when the user sent the message. Check requiresApproval in terminal_list for other windows. Does not connect or execute.',
     readOnly: true,
     approval: false,
   ),
   AgentTool(
     'terminal_screen_read',
     'agent.terminalScreen',
-    'Read the visible text of one terminal, at most 200 lines and 32 KiB. Omit sessionId for the current window. Always needs explicit local approval; it never reads scrollback and does not connect or execute.',
+    'Read the visible text of one terminal, at most 200 lines and 32 KiB. Omit sessionId for the current window. Subject to the current screen access policy. It never reads scrollback and does not connect or execute.',
     readOnly: true,
     approval: false,
   ),
@@ -181,7 +181,7 @@ const agentTools = <AgentTool>[
   AgentTool(
     'local_request_access',
     'local.requestAccess',
-    'Request access to one local folder or file. Give purpose and kind (directory or file); set write only to download remote files into a folder. If the user supplied an exact absolute local path, pass it as path. Otherwise the user picks it. Existing grants can be reused, in which case relativePath tells you where the target is inside the returned grantId. Never retry a cancelled request in the same turn.',
+    'Request access to one local folder or file. Give purpose and kind (directory or file); set write only to download remote files into a folder. If the user supplied an exact absolute local path, pass it as path. Without a path the user must pick it, which is unavailable in unattended mode. Existing grants can be reused, in which case relativePath tells you where the target is inside the returned grantId. Never retry a cancelled request in the same turn.',
     readOnly: true,
     approval: false,
   ),

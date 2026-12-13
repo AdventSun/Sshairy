@@ -4589,6 +4589,16 @@ class AppLocalizationsEn extends AppLocalizations {
       'Show replies incrementally as they arrive in Airy and inline terminal tasks';
 
   @override
+  String get aiSkipApprovals => 'Skip approvals in automatic modes';
+
+  @override
+  String get aiSkipApprovalsWarning =>
+      'Airy in Auto can access all available hosts and this computer. MCP in scoped automatic mode can access selected targets. They can run commands, read or delete files, read terminals and transfer data across servers without prompting. Malicious instructions could expose or destroy data. This setting persists after restart.';
+
+  @override
+  String get aiSkipApprovalsEnable => 'Accept risk and enable';
+
+  @override
   String get aiSecretFilter => 'Privacy filtering';
 
   @override

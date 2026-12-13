@@ -8222,6 +8222,24 @@ abstract class AppLocalizations {
   /// **'Show replies incrementally as they arrive in Airy and inline terminal tasks'**
   String get aiStreamOutputHint;
 
+  /// No description provided for @aiSkipApprovals.
+  ///
+  /// In en, this message translates to:
+  /// **'Skip approvals in automatic modes'**
+  String get aiSkipApprovals;
+
+  /// No description provided for @aiSkipApprovalsWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Airy in Auto can access all available hosts and this computer. MCP in scoped automatic mode can access selected targets. They can run commands, read or delete files, read terminals and transfer data across servers without prompting. Malicious instructions could expose or destroy data. This setting persists after restart.'**
+  String get aiSkipApprovalsWarning;
+
+  /// No description provided for @aiSkipApprovalsEnable.
+  ///
+  /// In en, this message translates to:
+  /// **'Accept risk and enable'**
+  String get aiSkipApprovalsEnable;
+
   /// No description provided for @aiSecretFilter.
   ///
   /// In en, this message translates to:

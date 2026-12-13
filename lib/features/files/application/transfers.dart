@@ -107,12 +107,13 @@ class TransferManager extends Notifier<List<Transfer>> {
     CancellationToken? cancel,
     DateTime? deadline,
     bool Function()? isAuthorized,
+    bool unattended = false,
     List<String> exclude = const [],
   }) {
     if (_closing || paths.isEmpty) return const [];
-    final authority = cancel == null && deadline == null && isAuthorized == null
+    final authority = !unattended && cancel == null && deadline == null && isAuthorized == null
         ? null
-        : _TransferAuthority(cancel, deadline, isAuthorized);
+        : _TransferAuthority(cancel, deadline, isAuthorized, unattended);
     if (authority != null && !authority.current) throw const OpFailure('scopeChanged');
     for (final h in [?from, ?to]) {
       _pool.remember(h);
@@ -300,7 +301,7 @@ class TransferManager extends Notifier<List<Transfer>> {
     final t = job.transfer;
     FsHandle? src, dst;
     FileEntry? entry;
-    final prompts = ui?.prompts ?? const NoPrompts();
+    final prompts = job.authority?.unattended == true ? const NoPrompts() : ui?.prompts ?? const NoPrompts();
     final locations = _locations[t.id];
     bool locationsCurrent() => (locations?.$1?.current ?? true) && (locations?.$2?.current ?? true);
     Timer? validity;
@@ -440,7 +441,7 @@ class TransferManager extends Notifier<List<Transfer>> {
     try {
       dst = await _pool.acquire(
         t.target.host,
-        ui?.prompts ?? const NoPrompts(),
+        authority?.unattended == true ? const NoPrompts() : ui?.prompts ?? const NoPrompts(),
         cancel: authority?.cancel,
         deadline: authority?.deadline,
         isAuthorized: authority == null ? null : () => authority.current,
@@ -519,7 +520,7 @@ class TransferManager extends Notifier<List<Transfer>> {
     ConflictChoice? remembered() => _policy[job.transfer.batch]?[c.kind];
     if (remembered() case final choice?) return choice;
     final ui = this.ui;
-    if (ui == null) throw const OpFailure('conflict');
+    if (job.authority?.unattended == true || ui == null) throw const OpFailure('conflict');
     final previous = _asking;
     final turn = Completer<void>();
     _asking = turn.future;
@@ -596,7 +597,8 @@ class TransferManager extends Notifier<List<Transfer>> {
 }
 
 class _TransferAuthority {
-  _TransferAuthority(this.cancel, this.deadline, this.isAuthorized);
+  _TransferAuthority(this.cancel, this.deadline, this.isAuthorized, this.unattended);
+  final bool unattended;
   final CancellationToken? cancel;
   final DateTime? deadline;
   final bool Function()? isAuthorized;

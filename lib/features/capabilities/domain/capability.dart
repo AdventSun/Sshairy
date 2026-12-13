@@ -23,6 +23,7 @@ class RequestContext {
     this.deadline,
     this.authority,
     this.authorizationIsCurrent,
+    this.unattended = false,
   }) : operationId = operationId ?? OperationId(newId());
 
   final Origin origin;
@@ -32,6 +33,9 @@ class RequestContext {
 
   /// Supplied by application wiring, never decoded from tool arguments.
   final AgentAuthority? authority;
+
+  /// Captured by the caller's policy, never supplied by a tool. Queued work must not open dialogs.
+  final bool unattended;
 
   /// Frozen invocation authority; may outlive the turn when a business owner accepts queued work.
   final bool Function()? authorizationIsCurrent;
@@ -46,12 +50,13 @@ class RequestContext {
     }
   }
 
-  RequestContext withAuthorization(bool Function() current) => RequestContext(
+  RequestContext withAuthorization(bool Function() current, {bool? unattended}) => RequestContext(
     origin,
     operationId: operationId,
     cancellation: cancellation,
     deadline: deadline,
     authority: authority,
+    unattended: unattended ?? this.unattended,
     authorizationIsCurrent: () => (authorizationIsCurrent?.call() ?? true) && current(),
   );
 }

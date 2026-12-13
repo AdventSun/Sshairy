@@ -4383,6 +4383,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get aiStreamOutputHint => '在 Airy 对话和终端行内任务中逐字实时显示回复；关闭后等待整段回复完成后一次呈现';
 
   @override
+  String get aiSkipApprovals => '自动模式免审批';
+
+  @override
+  String get aiSkipApprovalsWarning =>
+      '开启后，Airy 全自动可访问所有可用主机和本机，MCP 范围内自动可访问已勾选的目标。它们可直接执行命令、读写或删除文件、读取终端及跨服务器传输数据。恶意指令可能导致数据泄露或丢失。设置在重启后仍生效。';
+
+  @override
+  String get aiSkipApprovalsEnable => '了解风险并开启';
+
+  @override
   String get aiSecretFilter => '隐私信息过滤';
 
   @override

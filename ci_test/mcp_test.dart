@@ -161,6 +161,7 @@ void main() {
 
   for (final mode in McpApprovalMode.values) {
     test('custom SSH commands use the ${mode.name} approval policy', () async {
+      if (mode != McpApprovalMode.automatic) h.controller.setSkipApprovals(true);
       await h.start(mode: mode, scope: {'first': h.digests[_first]!});
       final session = await h.open();
       final command = h.tool(session, name: 'command_execute', arguments: _command);
@@ -414,6 +415,58 @@ void main() {
     expect(result.lines, 3);
   });
 
+  test('unattended MCP reads selected screens and local files only in scope', () async {
+    h.controller.setSkipApprovals(true);
+    h.routes[localAgentHostId] = 'local-route';
+    h.digests[localAgentHostId] = 'c' * 64;
+    await h.start(
+      mode: McpApprovalMode.automatic,
+      scope: {'first': h.digests[_first]!, localAgentHostId.value: h.digests[localAgentHostId]!},
+    );
+    final session = await h.open();
+    const name = 'terminal_screen_read';
+    expect(await h.error(session, name: name, arguments: {'sessionId': 'ssh-second'}), 'outsideScope');
+    final list = await h.tool(session, name: 'terminal_list', arguments: {});
+    expect(list['structuredContent']['sessions'].single['requiresApproval'], false);
+    final history = await h.tool(session, name: 'terminal_history_read', arguments: {'sessionId': 'ssh-first'});
+    expect(history['isError'], false);
+    final read = await h.tool(session, name: name, arguments: {'sessionId': 'ssh-first'});
+    expect(read['structuredContent']['text'], 'visible output');
+    final file = File.fromUri(h.dir.uri.resolve('report.txt'))..writeAsStringSync('report');
+    final grant = await h.tool(
+      session,
+      name: 'local_request_access',
+      arguments: {'kind': 'file', 'purpose': 'Read report', 'path': file.path},
+    );
+    final args = {'grantId': grant['structuredContent']['grantId']};
+    expect((await h.tool(session, name: 'local_read', arguments: args))['structuredContent']['text'], 'report');
+    h.routes[localAgentHostId] = 'changed';
+    expect(await h.error(session, name: 'local_read', arguments: args), 'outsideScope');
+    h.controller.setSkipApprovals(false);
+    expect((await h.post('tools/list', session: session)).status, 404);
+    final fresh = await h.open(requireApproved: true);
+    expect(await h.error(fresh, name: 'local_read', arguments: args), 'expired');
+    final pending = h.tool(fresh, name: name, arguments: {'sessionId': 'ssh-first'});
+    h.controller.decide(await h.approval<McpTerminalApproval>(), true);
+    expect((await pending)['isError'], false);
+  });
+
+  test('unattended MCP cannot reuse a manually granted file outside the selected targets', () async {
+    await h.start(mode: McpApprovalMode.automatic, scope: {'first': h.digests[_first]!});
+    final session = await h.open();
+    final file = File.fromUri(h.dir.uri.resolve('report.txt'))..writeAsStringSync('report');
+    final request = {'kind': 'file', 'purpose': 'Read report', 'path': file.path};
+    const name = 'local_request_access';
+    final pending = h.tool(session, name: name, arguments: request);
+    final prompt = await h.approval<McpLocalApproval>();
+    h.controller.decideLocal(prompt, prompt.path);
+    final grant = (await pending)['structuredContent']['grantId'];
+    h.controller.setSkipApprovals(true);
+    expect(await h.error(session, name: name, arguments: request), 'outsideScope');
+    expect(await h.error(session, name: 'local_read', arguments: {'grantId': grant}), 'outsideScope');
+    expect(h.controller.approval, isNull);
+  });
+
   test('automatic scope still requires approval for each visible screen read', () async {
     await h.start(mode: McpApprovalMode.automatic, scope: {'first': h.digests[_first]!});
     final session = await h.open();
@@ -574,18 +627,22 @@ void main() {
   test('MCP settings round-trip and cannot be changed through Agent settings', () async {
     final store = h.container.read(settingsProvider.notifier);
     final defaults = h.container.read(settingsProvider);
+    expect(defaults.get(SettingKeys.aiSkipApprovals), false);
     expect(defaults.get(SettingKeys.mcpEnabled), false);
     expect(defaults.get(SettingKeys.mcpMode), McpApprovalMode.host);
     expect(defaults.get(SettingKeys.mcpIdleTimeout), McpIdleTimeout.fourHours);
     final scope = {'first': h.digests[_first]!};
+    await store.set(SettingKeys.aiSkipApprovals, true);
     await store.set(SettingKeys.mcpHosts, scope);
     await store.set(SettingKeys.mcpIdleTimeout, McpIdleTimeout.eightHours);
     final reloaded = Settings.fromJson(
       jsonDecode(File('${h.dir.path}/settings.json').readAsStringSync()) as Map<String, dynamic>,
     );
+    expect(reloaded.get(SettingKeys.aiSkipApprovals), true);
     expect(reloaded.get(SettingKeys.mcpHosts), scope);
     expect(reloaded.get(SettingKeys.mcpIdleTimeout), McpIdleTimeout.eightHours);
     for (final key in <SettingDef<Object?>>[
+      SettingKeys.aiSkipApprovals,
       SettingKeys.mcpEnabled,
       SettingKeys.mcpPort,
       SettingKeys.mcpMode,

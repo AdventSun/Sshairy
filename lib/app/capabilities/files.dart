@@ -65,7 +65,9 @@ List<Capability> fileCapabilities(Ref ref) {
     try {
       handle = await pool().acquire(
         id == null ? null : HostId(id),
-        c.origin == Origin.externalAgent ? const NoPrompts() : transfers().ui?.prompts ?? const NoPrompts(),
+        c.origin == Origin.externalAgent || c.unattended
+            ? const NoPrompts()
+            : transfers().ui?.prompts ?? const NoPrompts(),
         cancel: c.cancellation,
         deadline: c.deadline,
         isAuthorized: () => c.isCurrent,
@@ -381,6 +383,7 @@ List<Capability> fileCapabilities(Ref ref) {
           cancel: c.origin.isAgent ? c.cancellation : null,
           deadline: c.origin.isAgent ? c.deadline : null,
           isAuthorized: c.origin.isAgent ? () => c.isCurrent : null,
+          unattended: c.unattended,
           exclude: exclude,
         );
         return Ok({

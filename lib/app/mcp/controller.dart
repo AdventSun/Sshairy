@@ -80,6 +80,11 @@ final mcpControllerProvider = Provider<McpController>((ref) {
     credentials: ref.read(mcpCredentialsProvider),
     clients: ref.read(mcpClientsProvider),
   );
+  ref.listen(
+    settingsProvider.select((s) => s.get(SettingKeys.aiSkipApprovals)),
+    (_, enabled) => controller.setSkipApprovals(enabled),
+    fireImmediately: true,
+  );
   ref.listen(settingsProvider, (_, settings) => controller.configure(_config(settings)), fireImmediately: true);
   ref.listen(aiConfigurationProvider, (_, _) => controller.invalidateReview());
   final keys = ref.read(aiCredentialsProvider).changes.listen((_) => controller.invalidateReview());
@@ -156,6 +161,7 @@ class McpController extends ChangeNotifier {
     McpClients? clients,
   }) : clients = clients ?? McpClients();
 
+  bool _skipApprovals = false;
   final CapabilityDispatcher dispatcher;
   final AgentBackend Function() backend;
   final Map<HostId, String> Function() routes, routeDigests;
@@ -311,6 +317,13 @@ class McpController extends ChangeNotifier {
     _notify();
   }
 
+  void setSkipApprovals(bool enabled) {
+    if (_skipApprovals == enabled) return;
+    _skipApprovals = enabled;
+    // A session may own unattended file grants, in-flight requests and queued transfers.
+    if (!enabled && _configured && _settings.mode == McpApprovalMode.automatic) _http?.revoke();
+  }
+
   void invalidateReview() {
     if (_configured && _settings.mode == McpApprovalMode.model) _http?.revoke();
   }
@@ -409,16 +422,15 @@ class McpController extends ChangeNotifier {
       {
         'name': tool.name,
         'description': switch (tool.capability) {
-          'agent.hosts' =>
-            'List available saved host IDs and aliases (including the local desktop target "local" with its shells when in scope) in pages.',
-          'agent.terminalHistory' => 'Read bounded history for the specified sessionId after local approval.',
-          'agent.terminalScreen' => 'Read visible text for the specified sessionId after approving this read locally.',
+          'agent.hosts' => 'List available saved host IDs and aliases (including the local desktop target "local" with its shells when in scope) in pages.',
+          'agent.terminalHistory' => 'Read bounded history for the specified sessionId subject to local policy.',
+          'agent.terminalScreen' => 'Read visible text for the specified sessionId subject to local policy.',
           'agent.jobs.start' =>
             'Start one authorized command in the background on an SSH host or the local desktop target "local" '
                 '(optional shell: powershell, pwsh, cmd or posix). Give a short, concrete purpose. '
                 'The job belongs to this MCP session and is cancelled when the session ends.',
           'local.requestAccess' =>
-            'Ask the desktop user to pick a local file or folder for this MCP session. Give a short purpose. '
+            'Request a local file or folder for this MCP session. Give a short purpose and an explicit absolute path for unattended access. '
                 'Only a folder may be granted write access for downloads. The result is a grant ID.',
           'forward.save' => 'Create or update a forwarding rule. Use Sshairy’s forwarding settings to approve a new non-loopback listener.',
           _ => tool.description,
@@ -444,6 +456,7 @@ class McpController extends ChangeNotifier {
     final context = RequestContext(
       Origin.externalAgent,
       authority: authority,
+      unattended: authority._unattended,
       cancellation: cancel,
       authorizationIsCurrent: () => session.current,
     );
@@ -582,6 +595,7 @@ class McpCall implements AgentAuthority, AgentInvocation {
   final McpController _owner;
   final McpSession _session;
   final McpApprovalMode _mode;
+  late final bool _unattended = _mode == McpApprovalMode.automatic && _owner._skipApprovals;
   final CancellationToken _cancel;
   final AgentTool? _tool;
   late final OperationId operation;
@@ -643,6 +657,7 @@ class McpCall implements AgentAuthority, AgentInvocation {
         .firstOrNull;
     if (terminal == null) return const Err(AppError('outsideScope'));
     _terminal = terminal;
+    if (_unattended) return const Ok(null);
     final maxLines = screen ? (args['maxLines'] as num?)?.toInt() ?? 200 : null;
     final key = screen ? operation.value : (_session, terminal.sessionId, terminal.generation, terminal.binding);
     final accepted =
@@ -665,6 +680,7 @@ class McpCall implements AgentAuthority, AgentInvocation {
     'terminal': _terminal?.sessionId.value,
     'template': _template?.name,
     'mode': _mode.name,
+    if (_unattended) 'unattended': true,
     'hostDecision': _hostDecision,
     'modelDecision': _modelDecision,
     if (_exitCode != null) 'exitCode': _exitCode,
@@ -696,9 +712,11 @@ class McpCall implements AgentAuthority, AgentInvocation {
         ? ''
         : raw.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]'), ' ');
     final approval = McpLocalApproval(_session, purpose, directory, write, operation, path: args['path'] as String?);
-    final accepted = await _owner._ask(approval, _cancel);
+    final automatic = _unattended;
+    if (automatic && approval.path == null) return const Err(AppError('invalidArgument'));
+    final accepted = automatic || await _owner._ask(approval, _cancel);
     if (!bound) return const Err(AppError('scopeChanged'));
-    final path = approval._path;
+    final path = automatic ? approval.path : approval._path;
     if (!accepted || path == null) return const Err(AppError('denied'));
     final root = await validatePath(path);
     if (!bound) return const Err(AppError('scopeChanged'));
@@ -731,6 +749,11 @@ class McpCall implements AgentAuthority, AgentInvocation {
     if (agentResourceCapabilities.contains(id)) {
       _resource = _owner.resources?.resolve(id, args);
       if (_resource == null) return const Err(AppError('outsideScope'));
+    }
+    // Check before local.requestAccess can reuse a prior manual grant. This also binds
+    // transfers to the local route without changing their remote journal target.
+    if (_unattended && (id.startsWith('local.') || tool.grantFields.any((field) => args[field] != null))) {
+      if (!canSeeHost(localAgentHostId)) return const Err(AppError('outsideScope'));
     }
     if (tool.grantFields.any((field) {
       final requested = args[field];
@@ -801,7 +824,7 @@ class McpCall implements AgentAuthority, AgentInvocation {
         if (!accepted) return const Err(AppError('hostDenied'));
       }
     }
-    if (windowTargets.isNotEmpty) {
+    if (windowTargets.isNotEmpty && !_unattended) {
       final labels = [for (final window in windowTargets) window['label'] as String? ?? window['sessionId'] as String];
       final pending = McpWorkspaceApproval(_session, id, List.unmodifiable(labels), operation, current);
       final accepted = await _owner._ask(pending, _cancel);
@@ -917,7 +940,11 @@ class McpCall implements AgentAuthority, AgentInvocation {
     return Ok({
       'sessions': [
         for (final terminal in page)
-          {...agentTerminalMetadata(terminal), 'current': false, 'requiresApproval': _terminalGrant(terminal) != true},
+          {
+            ...agentTerminalMetadata(terminal),
+            'current': false,
+            'requiresApproval': !_unattended && _terminalGrant(terminal) != true,
+          },
       ],
       'total': sessions.length,
       'nextOffset': offset + page.length < sessions.length ? offset + page.length : null,

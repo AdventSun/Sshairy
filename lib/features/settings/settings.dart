@@ -438,6 +438,9 @@ abstract final class SettingKeys {
   static const aiInlineCompatibility = BoolSetting('aiInlineCompatibility', false, agentExposed: false);
   static const aiStreamOutput = BoolSetting('aiStreamOutput', true);
 
+  /// User-confirmed exception to individual tool approvals in automatic modes only.
+  static const aiSkipApprovals = BoolSetting('aiSkipApprovals', false, agentExposed: false);
+
   /// Masks secret-like values in what AI tools return and refuses credential locations; only the user may turn it off.
   static const aiSecretFilter = BoolSetting('aiSecretFilter', true, agentExposed: false);
 
@@ -601,6 +604,7 @@ abstract final class SettingKeys {
     aiTextStyle,
     aiInlineCompatibility,
     aiStreamOutput,
+    aiSkipApprovals,
     aiSecretFilter,
     aiTaskSteps,
     aiCompletionDelay,

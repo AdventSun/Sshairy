@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../design/controls.dart';
+import '../../../design/dialog.dart';
 import '../../../design/form_field.dart';
 import '../../../design/form_save.dart';
 import '../../../design/privacy.dart';
@@ -53,6 +54,37 @@ class _AiSettingsState extends ConsumerState<AiSettings> {
       _removeKey = false,
       _conflict = false;
   String? _identity, _error;
+  bool _savingApprovals = false, _approvalsSaveFailed = false;
+
+  Future<void> _setSkipApprovals(bool value) async {
+    if (_savingApprovals) return;
+    final l = AppLocalizations.of(context);
+    if (value) {
+      final confirmed = await showAppDialog<bool>(
+        context: context,
+        builder: (context) => AppDialog(
+          content: SingleChildScrollView(child: Text(l.aiSkipApprovalsWarning)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(l.cancel)),
+            TextButton(onPressed: () => Navigator.pop(context, true), child: Text(l.aiSkipApprovalsEnable)),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+    }
+    setState(() {
+      _savingApprovals = true;
+      _approvalsSaveFailed = false;
+    });
+    try {
+      await ref.read(settingsProvider.notifier).set(SettingKeys.aiSkipApprovals, value);
+    } on Object {
+      _approvalsSaveFailed = true;
+    } finally {
+      if (mounted) setState(() => _savingApprovals = false);
+    }
+  }
+
   FormSaveController? _saveController;
   late final _saveEntry = FormSaveEntry(
     dirty: () => _dirty,
@@ -755,6 +787,14 @@ class _AiSettingsState extends ConsumerState<AiSettings> {
               l.aiStreamOutputHint,
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
+            gap,
+            AppToggleRow(
+              key: const ValueKey('ai-config-skip-approvals'),
+              title: l.aiSkipApprovals,
+              value: ref.watch(settingsProvider).get(SettingKeys.aiSkipApprovals),
+              onChanged: _savingApprovals ? null : _setSkipApprovals,
+            ),
+            if (_approvalsSaveFailed) Text(l.errSave, style: TextStyle(color: theme.colorScheme.error)),
             gap,
             AppToggleRow(
               key: const ValueKey('ai-config-secret-filter'),

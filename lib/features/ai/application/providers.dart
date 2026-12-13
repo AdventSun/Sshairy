@@ -102,6 +102,11 @@ final agentRuntimeProvider = Provider<AgentRuntime>((ref) {
       return (enabled: value.enabled, profile: ref.read(effectiveAgentProfileProvider), revision: value.revision);
     },
   );
+  ref.listen(
+    settingsProvider.select((s) => s.get(SettingKeys.aiSkipApprovals)),
+    (_, enabled) => runtime.setSkipApprovals(enabled),
+    fireImmediately: true,
+  );
   final activeTurn = ref.read(agentTurnActiveProvider.notifier);
   void syncActivity() => activeTurn.update(runtime.busy);
   runtime.addListener(syncActivity);
