@@ -905,7 +905,9 @@ class _VaultTileState extends State<_VaultTile> {
       ],
     );
     final target = PrivacyText(widget.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted);
-    final layered = StyleTokens.of(context).layered;
+    final tokens = StyleTokens.of(context);
+    final layered = tokens.layered;
+    final glass = tokens.glass;
     final primary = theme.colorScheme.primary;
     final glyph = Icon(widget.icon ?? AppIcons.dns_outlined, size: widget.list ? 14 : 16, color: primary);
     final dark = theme.brightness == Brightness.dark;
@@ -1009,11 +1011,18 @@ class _VaultTileState extends State<_VaultTile> {
                   ? RaisedSurface(
                       radius: Radii.card,
                       lift: _hovered ? 1.8 : 1,
-                      fill: widget.selected ? [color!, color] : null,
-                      ring: widget.selected ? List.filled(2, primary.withValues(alpha: .45)) : null,
+                      fill: widget.selected
+                          ? (glass
+                                ? [
+                                    color!.withValues(alpha: dark ? .72 : .84),
+                                    color.withValues(alpha: dark ? .72 : .84),
+                                  ]
+                                : [color!, color])
+                          : null,
+                      ring: widget.selected ? List.filled(2, primary.withValues(alpha: glass ? .55 : .45)) : null,
                       child: Material(
                         type: MaterialType.transparency,
-                        borderRadius: BorderRadius.circular(Radii.card - 1),
+                        borderRadius: BorderRadius.circular(tokens.glassRadius(Radii.card) - 1),
                         clipBehavior: Clip.antiAlias,
                         child: child,
                       ),

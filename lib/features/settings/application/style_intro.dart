@@ -8,6 +8,9 @@ import '../../../design/interface_style.dart';
 import '../../../foundation/data_dir.dart';
 import '../settings.dart';
 
+/// Current style-intro revision; bumped when a new interface style ships so upgraded users see the updated switcher once.
+const styleIntroVersion = 2;
+
 /// Whether the one-time interface style intro has been answered (docs/UI.md §5). Kept in its own file so it never
 /// touches settings.json revisions or backups; unreadable reads as not shown.
 abstract class StyleIntroStore {
@@ -24,7 +27,9 @@ class FileStyleIntroStore implements StyleIntroStore {
   bool load() {
     try {
       final file = File(path);
-      return file.existsSync() && (jsonDecode(file.readAsStringSync()) as Map)['shown'] == true;
+      if (!file.existsSync()) return false;
+      final map = jsonDecode(file.readAsStringSync()) as Map;
+      return map['shown'] == true && ((map['version'] as num?)?.toInt() ?? 1) >= styleIntroVersion;
     } on Object {
       return false;
     }
@@ -35,7 +40,7 @@ class FileStyleIntroStore implements StyleIntroStore {
     try {
       final file = File(path);
       await file.parent.create(recursive: true);
-      await file.writeAsString(jsonEncode({'shown': true}), flush: true);
+      await file.writeAsString(jsonEncode({'shown': true, 'version': styleIntroVersion}), flush: true);
     } on Object {
       // A lost flag only means the card may appear once more.
     }
@@ -59,8 +64,8 @@ class StyleIntroNotifier extends Notifier<StyleIntroState> {
   /// The update guide: shows the card as soon as nothing else is in the way.
   void offer({required bool canShow}) {
     if (state.answered || state.visible) return;
-    if (ref.read(settingsProvider).interfaceStyle != InterfaceStyle.clear) {
-      // Someone found the style on their own; the card has nothing to offer.
+    if (ref.read(settingsProvider).interfaceStyle == InterfaceStyle.dew) {
+      // Someone found the newest style on their own; the card has nothing to offer.
       state = const StyleIntroState(answered: true);
       unawaited(ref.read(styleIntroStoreProvider).markShown());
       return;
@@ -68,12 +73,11 @@ class StyleIntroNotifier extends Notifier<StyleIntroState> {
     if (canShow) state = const StyleIntroState(answered: false, visible: true);
   }
 
-  Future<void> tryCumulus() async {
-    await ref.read(settingsProvider.notifier).set(SettingKeys.interfaceStyle, InterfaceStyle.cumulus);
-    await _answer();
-  }
+  /// Applies [style] live while keeping the card open so the user can compare all styles before finishing.
+  Future<void> select(InterfaceStyle style) =>
+      ref.read(settingsProvider.notifier).set(SettingKeys.interfaceStyle, style);
 
-  Future<void> keep() => _answer();
+  Future<void> dismiss() => _answer();
 
   Future<void> _answer() {
     state = const StyleIntroState(answered: true);

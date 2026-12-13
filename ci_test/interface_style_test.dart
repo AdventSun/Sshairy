@@ -23,16 +23,18 @@ class _MemoryIntroStore implements StyleIntroStore {
   Future<void> markShown() async => shown = true;
 }
 
-/// Interface styles (docs/UI.md §2, §5): the setting, icon swap, layered tokens and the one-time intro.
+/// Interface styles (docs/UI.md §2, §5): the setting, icon swap, layered/glass tokens and the one-time 3-style intro.
 void main() {
   tearDown(() => AppIcons.style = InterfaceStyle.clear);
 
   group('setting', () {
-    test('defaults to Clear and round-trips Cumulus', () {
+    test('defaults to Clear and round-trips Cumulus and Dew', () {
       expect(const Settings().interfaceStyle, InterfaceStyle.clear);
-      final settings = Settings.fromJson({'interfaceStyle': 'cumulus'});
-      expect(settings.interfaceStyle, InterfaceStyle.cumulus);
-      expect(settings.toJson()['interfaceStyle'], 'cumulus');
+      for (final style in [InterfaceStyle.cumulus, InterfaceStyle.dew]) {
+        final settings = Settings.fromJson({'interfaceStyle': style.name});
+        expect(settings.interfaceStyle, style);
+        expect(settings.toJson()['interfaceStyle'], style.name);
+      }
     });
 
     test('a style from a newer build reads as Clear and is kept verbatim', () {
@@ -43,28 +45,33 @@ void main() {
   });
 
   group('icons', () {
-    test('mapped icons swap to Lucide in Cumulus and back', () {
+    test('mapped icons swap to Lucide in Cumulus and Dew, and back', () {
       expect(AppIcons.close.fontFamily, 'MaterialIcons');
       expect(AppIcons.close, Icons.close);
-      AppIcons.style = InterfaceStyle.cumulus;
-      expect(AppIcons.close.fontFamily, 'Lucide');
-      expect(AppIcons.close.codePoint, isNot(Icons.close.codePoint));
-      expect(AppIcons.arrow_back.matchTextDirection, isTrue);
+      for (final style in [InterfaceStyle.cumulus, InterfaceStyle.dew]) {
+        AppIcons.style = style;
+        expect(AppIcons.close.fontFamily, 'Lucide');
+        expect(AppIcons.close.codePoint, isNot(Icons.close.codePoint));
+        expect(AppIcons.arrow_back.matchTextDirection, isTrue);
+      }
       AppIcons.style = InterfaceStyle.clear;
       expect(AppIcons.close, Icons.close);
     });
 
     test('glyphs without a Lucide counterpart keep Material', () {
-      AppIcons.style = InterfaceStyle.cumulus;
-      expect(AppIcons.circle, Icons.circle);
-      expect(AppIcons.radio_button_checked, Icons.radio_button_checked);
+      for (final style in [InterfaceStyle.cumulus, InterfaceStyle.dew]) {
+        AppIcons.style = style;
+        expect(AppIcons.circle, Icons.circle);
+        expect(AppIcons.radio_button_checked, Icons.radio_button_checked);
+      }
     });
   });
 
   group('tokens', () {
-    test('only Cumulus is layered, for every theme and brightness', () {
+    test('Clear is flat, Cumulus is opaque layered, and Dew is translucent glass with readable contrast', () {
       for (final accent in Accent.values) {
         for (final brightness in Brightness.values) {
+          final palette = accent.palette(brightness);
           final clear = buildTheme(brightness, accent).extension<StyleTokens>()!;
           final cumulus = buildTheme(
             brightness,
@@ -74,22 +81,50 @@ void main() {
             null,
             InterfaceStyle.cumulus,
           ).extension<StyleTokens>()!;
+          final glass = buildTheme(
+            brightness,
+            accent,
+            AppFonts.uiSize,
+            null,
+            null,
+            InterfaceStyle.dew,
+          ).extension<StyleTokens>()!;
           expect(clear.layered, isFalse);
+          expect(clear.glass, isFalse);
           expect(clear.shadows(), isEmpty);
           expect(cumulus.layered, isTrue);
+          expect(cumulus.glass, isFalse);
           expect(cumulus.shadows(), hasLength(2));
           // The canvas sits a touch deeper than the cards so they read as raised.
           expect(cumulus.canvas.computeLuminance(), lessThanOrEqualTo(cumulus.raisedFill.first.computeLuminance()));
+          expect(glass.layered, isTrue);
+          expect(glass.glass, isTrue);
+          expect(glass.canvas, palette.background);
+          expect(glass.shadows(), hasLength(2));
+          expect(glass.raisedFill.every((c) => c.a < 1), isTrue);
+          expect(glass.popupFill.every((c) => c.a < 1), isTrue);
+          expect(glass.glassMeniscus.a, greaterThan(0));
+          expect(glass.glassRadius(Radii.control), Radii.pill);
+          expect(glass.glassRadius(Radii.card), greaterThan(Radii.card));
+          // Primary text stays readable (>= 4.5:1) over blended Dew glass cards and popups in every theme.
+          for (final surface in [...glass.raisedFill, ...glass.popupFill]) {
+            final effective = Color.alphaBlend(surface, glass.canvas);
+            expect(colorContrast(palette.text, effective), greaterThanOrEqualTo(4.5));
+          }
         }
       }
     });
 
-    final brightness = ValueVariant<Brightness>(Brightness.values.toSet());
+    final layeredVariant = ValueVariant<(InterfaceStyle, Brightness)>({
+      for (final s in [InterfaceStyle.cumulus, InterfaceStyle.dew])
+        for (final b in Brightness.values) (s, b),
+    });
     testWidgets('list hover and selection stay distinct without shadow or layout shift', (tester) async {
+      final (activeStyle, activeBrightness) = layeredVariant.currentValue!;
       Future<void> show(InterfaceStyle style, {bool selected = false, bool enabled = true}) async {
         await tester.pumpWidget(
           MaterialApp(
-            theme: buildTheme(brightness.currentValue!, Accent.blue, AppFonts.uiSize, null, null, style),
+            theme: buildTheme(activeBrightness, Accent.blue, AppFonts.uiSize, null, null, style),
             home: Center(
               child: PopupRow(selected: selected, onTap: enabled ? () {} : null, child: const Text('Folder')),
             ),
@@ -99,7 +134,7 @@ void main() {
       }
 
       final bevel = find.byType(RaisedSurface);
-      await show(InterfaceStyle.cumulus);
+      await show(activeStyle);
       final label = find.text('Folder');
       final bounds = tester.getRect(label);
       expect(bevel, findsNothing);
@@ -112,9 +147,13 @@ void main() {
       expect(hovered.shadows, isEmpty);
       final visibleTint = contains(isA<Color>().having((color) => color.a, 'alpha', greaterThan(0)));
       expect(hovered.fill, visibleTint);
-      expect(hovered.ring, everyElement(Colors.transparent));
+      if (activeStyle.glass) {
+        expect(hovered.ring, visibleTint);
+      } else {
+        expect(hovered.ring, everyElement(Colors.transparent));
+      }
       expect(tester.getRect(label), bounds);
-      await show(InterfaceStyle.cumulus, selected: true);
+      await show(activeStyle, selected: true);
       final selectedHovered = tester.widget<RaisedSurface>(bevel);
       expect(selectedHovered.fill, visibleTint);
       expect(selectedHovered.fill, isNot(equals(hovered.fill)));
@@ -130,18 +169,18 @@ void main() {
       expect(selected.fill, isNot(equals(hovered.fill)));
       expect(selected.fill, isNot(equals(selectedHovered.fill)));
       expect(tester.getRect(label), bounds);
-      await show(InterfaceStyle.cumulus);
+      await show(activeStyle);
       expect(bevel, findsNothing);
-      await show(InterfaceStyle.cumulus, enabled: false);
+      await show(activeStyle, enabled: false);
       await mouse.moveTo(bounds.center);
       await tester.pumpAndSettle();
       expect(bevel, findsNothing);
       await show(InterfaceStyle.clear, selected: true);
       expect(bevel, findsNothing);
       expect(tester.getRect(label), bounds);
-    }, variant: brightness);
+    }, variant: layeredVariant);
 
-    testWidgets('a raised surface is flat and bordered in Clear, bevelled with shadows in Cumulus', (tester) async {
+    testWidgets('a raised surface is flat in Clear, bevelled in Cumulus, and translucent glass in Dew', (tester) async {
       Future<BoxDecoration> outer(InterfaceStyle style) async {
         await tester.pumpWidget(
           MaterialApp(
@@ -162,6 +201,63 @@ void main() {
       final raised = await outer(InterfaceStyle.cumulus);
       expect(raised.gradient, isA<LinearGradient>());
       expect(raised.boxShadow, hasLength(2));
+      final glass = await outer(InterfaceStyle.dew);
+      expect(glass.gradient, isA<LinearGradient>());
+      expect((glass.gradient! as LinearGradient).colors.every((c) => c.a < 1), isTrue);
+      expect(glass.boxShadow, hasLength(2));
+      final paint = tester.widget<CustomPaint>(
+        find.descendant(of: find.byKey(const Key('s')), matching: find.byType(CustomPaint)).first,
+      );
+      expect(paint.foregroundPainter, isA<GlassRimPainter>());
+    });
+
+    testWidgets('PopupSurface applies BackdropFilter only in Dew', (tester) async {
+      Future<void> show(InterfaceStyle style) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(Brightness.dark, Accent.blue, AppFonts.uiSize, null, null, style),
+            home: const Center(child: PopupSurface(child: SizedBox(width: 120, height: 60))),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await show(InterfaceStyle.clear);
+      expect(find.byType(BackdropFilter), findsNothing);
+      await show(InterfaceStyle.cumulus);
+      expect(find.byType(BackdropFilter), findsNothing);
+      await show(InterfaceStyle.dew);
+      expect(find.byType(BackdropFilter), findsOneWidget);
+    });
+
+    testWidgets('StylePreview renders Dew with capsule controls and localized labels', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.light, Accent.blue, AppFonts.uiSize, null, null, InterfaceStyle.dew),
+          locale: const Locale('zh'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                final l = AppLocalizations.of(context);
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(InterfaceStyle.dew.label(l)),
+                    const SizedBox(width: 120, child: StylePreview(InterfaceStyle.dew)),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      expect(find.text('凝露'), findsOneWidget);
+      expect(
+        tester.widgetList<CustomPaint>(find.byType(CustomPaint)).any((p) => p.foregroundPainter is GlassRimPainter),
+        isTrue,
+      );
     });
   });
 
@@ -195,30 +291,52 @@ void main() {
       expect(store.shown, isFalse);
     });
 
-    test('trying Cumulus switches the style and never shows again', () async {
+    test('selecting styles switches live while keeping the card open until dismissed', () async {
       final intro = container.read(styleIntroProvider.notifier);
       intro.offer(canShow: true);
-      await intro.tryCumulus();
+      await intro.select(InterfaceStyle.cumulus);
       expect(container.read(settingsProvider).interfaceStyle, InterfaceStyle.cumulus);
-      expect(container.read(styleIntroProvider).answered, isTrue);
-      expect(store.shown, isTrue);
-    });
-
-    test('keeping the current style only closes it, for good', () async {
-      final intro = container.read(styleIntroProvider.notifier);
-      intro.offer(canShow: true);
-      await intro.keep();
+      expect(container.read(styleIntroProvider).visible, isTrue);
+      await intro.select(InterfaceStyle.dew);
+      expect(container.read(settingsProvider).interfaceStyle, InterfaceStyle.dew);
+      expect(container.read(styleIntroProvider).visible, isTrue);
+      await intro.select(InterfaceStyle.clear);
       expect(container.read(settingsProvider).interfaceStyle, InterfaceStyle.clear);
+      await intro.select(InterfaceStyle.dew);
+      await intro.dismiss();
+      expect(container.read(settingsProvider).interfaceStyle, InterfaceStyle.dew);
+      expect(container.read(styleIntroProvider).answered, isTrue);
+      expect(container.read(styleIntroProvider).visible, isFalse);
       expect(store.shown, isTrue);
       intro.offer(canShow: true);
       expect(container.read(styleIntroProvider).visible, isFalse);
     });
 
-    test('someone already on Cumulus is never shown the card', () async {
+    test('someone on Cumulus still sees the updated intro, while someone already on Dew does not', () async {
       await container.read(settingsProvider.notifier).set(SettingKeys.interfaceStyle, InterfaceStyle.cumulus);
       container.read(styleIntroProvider.notifier).offer(canShow: true);
-      expect(container.read(styleIntroProvider).visible, isFalse);
-      expect(store.shown, isTrue);
+      expect(container.read(styleIntroProvider).visible, isTrue);
+
+      await container.read(settingsProvider.notifier).set(SettingKeys.interfaceStyle, InterfaceStyle.dew);
+      final second = ProviderContainer(
+        overrides: [
+          dataDirProvider.overrideWithValue(dir.path),
+          styleIntroStoreProvider.overrideWithValue(_MemoryIntroStore()),
+        ],
+      );
+      addTearDown(second.dispose);
+      await second.read(settingsProvider.notifier).set(SettingKeys.interfaceStyle, InterfaceStyle.dew);
+      second.read(styleIntroProvider.notifier).offer(canShow: true);
+      expect(second.read(styleIntroProvider).visible, isFalse);
+    });
+
+    test('a legacy v1 style_intro.json file still triggers the v2 intro once, then persists v2', () async {
+      final path = '${dir.path}/style_intro.json';
+      File(path).writeAsStringSync('{"shown":true}');
+      final fileStore = FileStyleIntroStore(path);
+      expect(fileStore.load(), isFalse);
+      await fileStore.markShown();
+      expect(fileStore.load(), isTrue);
     });
 
     testWidgets('the host floats the card right after the first frame of the updated app', (tester) async {
@@ -238,8 +356,9 @@ void main() {
       expect(find.byType(StyleIntroCard), findsOneWidget);
     });
 
-    testWidgets('the card shows both styles and its two answers', (tester) async {
-      var tried = 0, kept = 0;
+    testWidgets('the card lets the user switch between Clear, Cumulus and Dew live and confirm', (tester) async {
+      final picked = <InterfaceStyle>[];
+      var done = 0;
       await tester.pumpWidget(
         MaterialApp(
           theme: buildTheme(Brightness.light),
@@ -249,19 +368,23 @@ void main() {
           home: Scaffold(
             body: Center(
               child: SizedBox(
-                width: 380,
-                child: StyleIntroCard(onTry: () => tried++, onKeep: () => kept++),
+                width: 460,
+                child: StyleIntroCard(selected: InterfaceStyle.clear, onSelect: picked.add, onDone: () => done++),
               ),
             ),
           ),
         ),
       );
-      expect(find.byType(StylePreview), findsNWidgets(2));
+      expect(find.byType(StylePreview), findsNWidgets(3));
       expect(find.text('晴空'), findsOneWidget);
       expect(find.text('积云'), findsOneWidget);
-      await tester.tap(find.text('试试积云'));
-      await tester.tap(find.text('保持现状'));
-      expect((tried, kept), (1, 1));
+      expect(find.text('凝露'), findsOneWidget);
+      await tester.tap(find.text('积云'));
+      await tester.tap(find.text('凝露'));
+      await tester.tap(find.text('晴空'));
+      await tester.tap(find.text('完成'));
+      expect(picked, [InterfaceStyle.cumulus, InterfaceStyle.dew, InterfaceStyle.clear]);
+      expect(done, 1);
     });
   });
 }

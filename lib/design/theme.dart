@@ -202,7 +202,9 @@ ThemeData buildTheme(
     fontFamily: fontFamily ?? AppFonts.ui,
     fontFamilyFallback: AppFonts.cjk,
   );
-  final controlShape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.control));
+  final controlShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(tokens.glass ? Radii.pill : Radii.control),
+  );
   const controlSize = Size(56, WorkspaceSize.control);
   const buttonPadding = EdgeInsets.symmetric(horizontal: 14);
   final buttonText = text(f, FontWeight.w500);
@@ -210,7 +212,7 @@ ThemeData buildTheme(
     (s) => s.contains(WidgetState.focused) ? BorderSide(color: scheme.primary, width: 2) : null,
   );
   OutlineInputBorder border(Color color, [double width = 1]) => OutlineInputBorder(
-    borderRadius: BorderRadius.circular(Radii.control),
+    borderRadius: BorderRadius.circular(tokens.glass ? 14 : Radii.control),
     borderSide: BorderSide(color: color, width: width),
   );
   return ThemeData(
@@ -235,7 +237,15 @@ ThemeData buildTheme(
       labelMedium: text(small, FontWeight.w500),
       labelSmall: text(max(10.0, f - 2), FontWeight.w500),
     ),
-    dividerTheme: DividerThemeData(color: scheme.outlineVariant, space: 1, thickness: 1),
+    dividerTheme: DividerThemeData(
+      color: tokens.glass
+          ? (brightness == Brightness.dark
+                ? Colors.white.withValues(alpha: .1)
+                : scheme.outlineVariant.withValues(alpha: .65))
+          : scheme.outlineVariant,
+      space: 1,
+      thickness: 1,
+    ),
     filledButtonTheme: FilledButtonThemeData(
       style:
           FilledButton.styleFrom(
@@ -304,8 +314,8 @@ ThemeData buildTheme(
       labelStyle: WidgetStateTextStyle.resolveWith(
         (states) => TextStyle(color: states.contains(WidgetState.disabled) ? palette.textMuted : null),
       ),
-      border: border(layered ? tokens.sunkenRing.first : scheme.outline),
-      enabledBorder: border(layered ? tokens.sunkenRing.first : scheme.outline),
+      border: border(layered ? tokens.fieldBorder : scheme.outline),
+      enabledBorder: border(layered ? tokens.fieldBorder : scheme.outline),
       disabledBorder: border(scheme.outlineVariant.withValues(alpha: .5)),
       focusedBorder: border(scheme.primary, 1.5),
       errorBorder: border(scheme.error),
@@ -323,8 +333,8 @@ ThemeData buildTheme(
       margin: EdgeInsets.zero,
       color: layered ? tokens.raisedFill.first : scheme.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(Radii.card),
-        side: BorderSide(color: layered ? tokens.raisedRing.last : scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(tokens.glass ? 18 : Radii.card),
+        side: BorderSide(color: layered ? tokens.raisedEdge : scheme.outlineVariant),
       ),
     ),
     dialogTheme: DialogThemeData(
@@ -358,9 +368,7 @@ ThemeData buildTheme(
       side: layered
           ? WidgetStateBorderSide.resolveWith(
               (s) => BorderSide(
-                color: s.contains(WidgetState.selected)
-                    ? tokens.raisedRing.last
-                    : scheme.onSurface.withValues(alpha: .08),
+                color: s.contains(WidgetState.selected) ? tokens.raisedEdge : scheme.onSurface.withValues(alpha: .08),
               ),
             )
           : BorderSide(color: scheme.outlineVariant),

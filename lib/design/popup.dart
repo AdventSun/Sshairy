@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -179,7 +180,41 @@ class PopupSurface extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final tokens = StyleTokens.of(context);
-    final surface = tokens.layered
+    final glassRadius = tokens.glassRadius(radius);
+    final surface = tokens.glass
+        ? DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(glassRadius),
+              boxShadow: overlayShadow(theme.brightness),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(glassRadius),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+                child: CustomPaint(
+                  foregroundPainter: GlassRimPainter(
+                    ring: tokens.raisedRing,
+                    radius: glassRadius,
+                    meniscus: tokens.glassMeniscus,
+                    hairline: tokens.glassHairline,
+                  ),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(glassRadius),
+                      color: tokens.popupFill.first,
+                    ),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      borderRadius: BorderRadius.circular(glassRadius),
+                      clipBehavior: Clip.antiAlias,
+                      child: Padding(padding: padding, child: child),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          )
+        : tokens.layered
         ? DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(radius),

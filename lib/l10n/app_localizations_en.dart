@@ -624,17 +624,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get styleNameCumulus => 'Cumulus';
 
   @override
-  String get styleIntroTitle => 'New interface style: Cumulus';
+  String get styleNameDew => 'Dew';
+
+  @override
+  String get styleIntroTitle => 'Interface styles updated';
 
   @override
   String get styleIntroBody =>
-      'Soft depth and a new icon set, same colors. Switch back anytime in Settings › Appearance.';
+      'Choose between Clear, Cumulus, and Dew with your same colors. Tap any style to switch live, or change anytime in Settings › Appearance.';
 
   @override
-  String get styleIntroTry => 'Try Cumulus';
-
-  @override
-  String get styleIntroKeep => 'Keep current';
+  String get styleIntroDone => 'Done';
 
   @override
   String get navigationExpand => 'Expand navigation';

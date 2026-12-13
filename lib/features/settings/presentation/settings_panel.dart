@@ -1128,9 +1128,10 @@ class _ChoiceCardState extends State<_ChoiceCard> {
   /// Flat with an outline in Clear; raised in Cumulus, lifting on hover. Selection draws the accent ring in both.
   Widget _surface(BuildContext context, Widget child) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = StyleTokens.of(context);
     final selected = widget.selected;
     final border = BoxDecoration(
-      borderRadius: BorderRadius.circular(Radii.card),
+      borderRadius: BorderRadius.circular(tokens.glassRadius(Radii.card)),
       border: Border.all(
         color: selected
             ? scheme.primary
@@ -1140,7 +1141,7 @@ class _ChoiceCardState extends State<_ChoiceCard> {
         width: selected ? 2 : 1,
       ),
     );
-    if (StyleTokens.of(context).layered) {
+    if (tokens.layered) {
       return Container(
         foregroundDecoration: selected ? border : null,
         child: RaisedSurface(

@@ -9,6 +9,7 @@ import '../../../design/theme.dart';
 import '../../../l10n/app_localizations.dart';
 import '../application/star_prompt.dart';
 import '../application/style_intro.dart';
+import '../settings.dart';
 
 /// Floats the one-time interface style intro on the first launch after the update (docs/UI.md §5): non-blocking,
 /// no scrim, never over a dialog or route, and out of the way of the Star reminder.
@@ -107,12 +108,17 @@ class _StyleIntroOverlayState extends ConsumerState<_StyleIntroOverlay> with Sin
     });
     final visible = ref.watch(styleIntroProvider.select((s) => s.visible));
     if (!visible && _controller.isDismissed) return const SizedBox.shrink();
+    final selected = ref.watch(settingsProvider.select((s) => s.interfaceStyle));
     final notifier = ref.read(styleIntroProvider.notifier);
     final level = Motion.levelOf(context);
     final offset = level == MotionLevel.full ? const Offset(0, 10) : Offset.zero;
     final card = ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 380),
-      child: StyleIntroCard(onTry: () => unawaited(notifier.tryCumulus()), onKeep: () => unawaited(notifier.keep())),
+      constraints: const BoxConstraints(maxWidth: 460),
+      child: StyleIntroCard(
+        selected: selected,
+        onSelect: (style) => unawaited(notifier.select(style)),
+        onDone: () => unawaited(notifier.dismiss()),
+      ),
     );
     final animated = AnimatedBuilder(
       animation: _controller,
@@ -138,33 +144,78 @@ class _StyleIntroOverlayState extends ConsumerState<_StyleIntroOverlay> with Sin
   }
 }
 
-/// Both styles side by side in the current palette, with the switch one tap away.
+/// All interface styles side by side in the current palette; tapping any card switches live before closing.
 class StyleIntroCard extends StatelessWidget {
-  const StyleIntroCard({super.key, required this.onTry, required this.onKeep});
+  const StyleIntroCard({super.key, required this.selected, required this.onSelect, required this.onDone});
 
-  final VoidCallback onTry, onKeep;
+  final InterfaceStyle selected;
+  final ValueChanged<InterfaceStyle> onSelect;
+  final VoidCallback onDone;
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    Widget preview(InterfaceStyle style) => Expanded(
-      child: Column(
+    final tokens = StyleTokens.of(context);
+    final cardRadius = tokens.glassRadius(Radii.card);
+    Widget preview(InterfaceStyle style) {
+      final active = style == selected;
+      final border = BoxDecoration(
+        borderRadius: BorderRadius.circular(cardRadius),
+        border: Border.all(color: active ? scheme.primary : scheme.outlineVariant, width: active ? 2 : 1),
+      );
+      final inner = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          StylePreview(style, height: 64),
+          StylePreview(style, height: 56),
           const SizedBox(height: Space.xs),
-          Text(
-            style.label(l),
-            textAlign: TextAlign.center,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: style == InterfaceStyle.cumulus ? scheme.primary : scheme.onSurfaceVariant,
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (active) ...[Icon(AppIcons.check_rounded, size: 13, color: scheme.primary), const SizedBox(width: 3)],
+              Flexible(
+                child: Text(
+                  style.label(l),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: active ? scheme.primary : scheme.onSurfaceVariant,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
-      ),
-    );
+      );
+      final tile = tokens.layered
+          ? Container(
+              foregroundDecoration: active ? border : null,
+              child: RaisedSurface(radius: Radii.card, padding: const EdgeInsets.all(6), child: inner),
+            )
+          : Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(color: scheme.surface, borderRadius: BorderRadius.circular(Radii.card)),
+              foregroundDecoration: border,
+              child: inner,
+            );
+      return Expanded(
+        child: Semantics(
+          button: true,
+          selected: active,
+          inMutuallyExclusiveGroup: true,
+          label: style.label(l),
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => onSelect(style), child: tile),
+          ),
+        ),
+      );
+    }
+
     return Semantics(
       container: true,
       child: PopupSurface(
@@ -184,7 +235,7 @@ class StyleIntroCard extends StatelessWidget {
                   child: IconButton(
                     padding: EdgeInsets.zero,
                     tooltip: l.close,
-                    onPressed: onKeep,
+                    onPressed: onDone,
                     icon: Icon(AppIcons.close, size: 16),
                   ),
                 ),
@@ -200,9 +251,10 @@ class StyleIntroCard extends StatelessWidget {
               padding: const EdgeInsets.only(right: Space.sm),
               child: Row(
                 children: [
-                  preview(InterfaceStyle.clear),
-                  const SizedBox(width: Space.sm),
-                  preview(InterfaceStyle.cumulus),
+                  for (final (i, style) in InterfaceStyle.values.indexed) ...[
+                    if (i > 0) const SizedBox(width: Space.sm),
+                    preview(style),
+                  ],
                 ],
               ),
             ),
@@ -211,10 +263,7 @@ class StyleIntroCard extends StatelessWidget {
               alignment: WrapAlignment.end,
               spacing: Space.xs,
               runSpacing: Space.xs,
-              children: [
-                TextButton(onPressed: onKeep, child: Text(l.styleIntroKeep)),
-                FilledButton(onPressed: onTry, child: Text(l.styleIntroTry)),
-              ],
+              children: [FilledButton(onPressed: onDone, child: Text(l.styleIntroDone))],
             ),
           ],
         ),

@@ -122,7 +122,7 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: Space.xs),
             decoration: BoxDecoration(
               color: AppFormField.fill(context, enabled: enabled),
-              borderRadius: BorderRadius.circular(Radii.control),
+              borderRadius: BorderRadius.circular(StyleTokens.of(context).glass ? 14 : Radii.control),
               border: Border.fromBorderSide(border),
             ),
             child: Row(

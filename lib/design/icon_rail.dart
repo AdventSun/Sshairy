@@ -141,7 +141,9 @@ class _RailButton extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final palette = BrandPalette.fromTheme(theme);
-    final layered = StyleTokens.of(context).layered;
+    final tokens = StyleTokens.of(context);
+    final layered = tokens.layered;
+    final glass = tokens.glass;
     final color = item.selected
         ? (layered ? palette.controlPrimary : palette.onNavigationSelection)
         : scheme.onSurfaceVariant;
@@ -186,13 +188,13 @@ class _RailButton extends StatelessWidget {
             curve: Motion.move,
             builder: (context, color, child) => layered
                 ? RaisedSurface(
-                    radius: Radii.control + 2,
+                    radius: glass ? Radii.pill : Radii.control + 2,
                     fill: item.selected ? null : const [Colors.transparent, Colors.transparent],
                     ring: item.selected ? null : const [Colors.transparent, Colors.transparent],
                     shadows: item.selected ? null : const [],
                     child: Material(
                       type: MaterialType.transparency,
-                      borderRadius: BorderRadius.circular(Radii.control + 1),
+                      borderRadius: BorderRadius.circular(glass ? Radii.pill : Radii.control + 1),
                       clipBehavior: Clip.antiAlias,
                       child: child,
                     ),

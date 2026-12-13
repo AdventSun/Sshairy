@@ -1190,29 +1190,29 @@ abstract class AppLocalizations {
   /// **'Cumulus'**
   String get styleNameCumulus;
 
+  /// No description provided for @styleNameDew.
+  ///
+  /// In en, this message translates to:
+  /// **'Dew'**
+  String get styleNameDew;
+
   /// No description provided for @styleIntroTitle.
   ///
   /// In en, this message translates to:
-  /// **'New interface style: Cumulus'**
+  /// **'Interface styles updated'**
   String get styleIntroTitle;
 
   /// No description provided for @styleIntroBody.
   ///
   /// In en, this message translates to:
-  /// **'Soft depth and a new icon set, same colors. Switch back anytime in Settings › Appearance.'**
+  /// **'Choose between Clear, Cumulus, and Dew with your same colors. Tap any style to switch live, or change anytime in Settings › Appearance.'**
   String get styleIntroBody;
 
-  /// No description provided for @styleIntroTry.
+  /// No description provided for @styleIntroDone.
   ///
   /// In en, this message translates to:
-  /// **'Try Cumulus'**
-  String get styleIntroTry;
-
-  /// No description provided for @styleIntroKeep.
-  ///
-  /// In en, this message translates to:
-  /// **'Keep current'**
-  String get styleIntroKeep;
+  /// **'Done'**
+  String get styleIntroDone;
 
   /// No description provided for @navigationExpand.
   ///

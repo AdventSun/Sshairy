@@ -85,7 +85,7 @@ class AppFormField extends StatelessWidget {
           : hovered
           ? scheme.outline
           : tokens.layered
-          ? tokens.sunkenRing.first
+          ? tokens.fieldBorder
           : scheme.outlineVariant,
       width: enabled && focused ? 1.5 : 1,
     );
@@ -104,8 +104,9 @@ class AppFormField extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final style = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final fieldRadius = StyleTokens.of(context).glass ? 14.0 : Radii.control;
     OutlineInputBorder outline({bool enabled = true, bool focused = false, bool error = false}) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Radii.control),
+      borderRadius: BorderRadius.circular(fieldRadius),
       borderSide: border(context, enabled: enabled, focused: focused, error: error),
     );
     return Column(

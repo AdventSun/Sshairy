@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -9,13 +11,18 @@ part 'app_icons.dart';
 /// add a value here and give it tokens in [StyleTokens.build].
 enum InterfaceStyle {
   clear,
-  cumulus;
+  cumulus,
+  dew;
 
-  /// Raised cards and buttons, sunken fields (micro-3D).
-  bool get layered => this == cumulus;
+  /// Raised cards and buttons, sunken fields.
+  bool get layered => this != clear;
+
+  /// Liquid Glass ("Dew"): clear translucent glass, curved inner meniscus, dual-corner Fresnel specular rim,
+  /// capsule/squircle geometry and real frosted BackdropFilter overlays.
+  bool get glass => this == dew;
 
   /// Lucide glyphs in place of Material ones where [AppIcons] maps them.
-  bool get lucideIcons => this == cumulus;
+  bool get lucideIcons => this != clear;
 }
 
 /// Marks every element dirty once, so subtrees that do not depend on the theme pick up swapped icon glyphs.
@@ -36,9 +43,14 @@ class StyleTokens extends ThemeExtension<StyleTokens> {
     required this.canvas,
     required this.raisedFill,
     required this.raisedRing,
+    required this.raisedEdge,
+    required this.popupFill,
+    required this.glassMeniscus,
+    required this.glassHairline,
     required this.sunkenFill,
     required this.sunkenRing,
     required this.sunkenShade,
+    required this.fieldBorder,
     required this.shadowNear,
     required this.shadowFar,
     required this.flatFill,
@@ -48,22 +60,63 @@ class StyleTokens extends ThemeExtension<StyleTokens> {
   factory StyleTokens.build(InterfaceStyle style, BrandPalette p) {
     final dark = p.brightness == Brightness.dark;
     Color mix(Color a, Color b, double t) => Color.lerp(a, b, t)!;
+    if (style == InterfaceStyle.dew) {
+      // Keep the user's BrandPalette untouched: canvas is exact p.background; glass surfaces are uniform clear glass.
+      final glassCard = dark
+          ? Color.alphaBlend(Colors.white.withValues(alpha: .07), p.surface).withValues(alpha: .54)
+          : Colors.white.withValues(alpha: .64);
+      final glassPopup = dark
+          ? Color.alphaBlend(Colors.white.withValues(alpha: .08), p.surface).withValues(alpha: .58)
+          : Colors.white.withValues(alpha: .62);
+      final rimHi = Colors.white.withValues(alpha: dark ? .52 : 1.0);
+      final rimMid = Colors.white.withValues(alpha: dark ? .32 : .84);
+      final rimLo = Colors.white.withValues(alpha: dark ? .05 : .22);
+      return StyleTokens(
+        style: style,
+        canvas: p.background,
+        raisedFill: [glassCard, glassCard],
+        // Sweep stops: [0° right, 45° bottom-right peak, 135° bottom-left valley, 225° top-left peak, 315° top-right valley].
+        raisedRing: [rimLo, rimMid, rimLo, rimHi, rimLo],
+        raisedEdge: dark ? Colors.white.withValues(alpha: .16) : Colors.black.withValues(alpha: .08),
+        popupFill: [glassPopup, glassPopup],
+        glassMeniscus: Colors.white.withValues(alpha: dark ? .13 : .82),
+        glassHairline: dark ? Colors.white.withValues(alpha: .06) : Colors.black.withValues(alpha: .07),
+        sunkenFill: dark ? Colors.white.withValues(alpha: .055) : p.text.withValues(alpha: .04),
+        sunkenRing: dark
+            ? [Colors.white.withValues(alpha: .06), Colors.white.withValues(alpha: .16)]
+            : [Colors.black.withValues(alpha: .08), Colors.white.withValues(alpha: .9)],
+        sunkenShade: Colors.black.withValues(alpha: dark ? .14 : .03),
+        fieldBorder: dark ? Colors.white.withValues(alpha: .15) : Colors.black.withValues(alpha: .1),
+        shadowNear: Colors.black.withValues(alpha: dark ? .28 : .04),
+        shadowFar: Colors.black.withValues(alpha: dark ? .36 : .07),
+        flatFill: p.surface,
+        flatBorder: p.borderSubtle,
+      );
+    }
     // The palette's own page tint behind white cards; dark pages sit a step below the raised surfaces.
     final canvas = dark ? mix(p.background, Colors.black, .22) : p.background;
+    final raisedRing = dark
+        ? [Colors.white.withValues(alpha: .12), Colors.white.withValues(alpha: .05)]
+        : [Colors.black.withValues(alpha: .07), Colors.black.withValues(alpha: .14)];
+    final sunkenRing = dark
+        ? [Colors.black.withValues(alpha: .5), Colors.white.withValues(alpha: .08)]
+        : [Colors.black.withValues(alpha: .18), Colors.black.withValues(alpha: .1)];
+    final raisedFill = dark ? [mix(p.raised, Colors.white, .03), p.raised] : [p.surface, p.surface];
     return StyleTokens(
       style: style,
       canvas: style.layered ? canvas : p.surface,
       // Solid surfaces with neutral edges, lighter on top and heavier below, like light from above.
-      raisedFill: dark ? [mix(p.raised, Colors.white, .03), p.raised] : [p.surface, p.surface],
-      raisedRing: dark
-          ? [Colors.white.withValues(alpha: .12), Colors.white.withValues(alpha: .05)]
-          : [Colors.black.withValues(alpha: .07), Colors.black.withValues(alpha: .14)],
+      raisedFill: raisedFill,
+      raisedRing: raisedRing,
+      raisedEdge: raisedRing.last,
+      popupFill: raisedFill,
+      glassMeniscus: Colors.transparent,
+      glassHairline: Colors.transparent,
       // Light fields are white wells on the tinted page; dark ones go below the page.
       sunkenFill: dark ? mix(p.background, Colors.black, .4) : p.surface,
-      sunkenRing: dark
-          ? [Colors.black.withValues(alpha: .5), Colors.white.withValues(alpha: .08)]
-          : [Colors.black.withValues(alpha: .18), Colors.black.withValues(alpha: .1)],
+      sunkenRing: sunkenRing,
       sunkenShade: Colors.black.withValues(alpha: dark ? .28 : .05),
+      fieldBorder: sunkenRing.first,
       shadowNear: Colors.black.withValues(alpha: dark ? .5 : .08),
       shadowFar: Colors.black.withValues(alpha: dark ? .4 : .08),
       flatFill: p.surface,
@@ -80,24 +133,43 @@ class StyleTokens extends ThemeExtension<StyleTokens> {
 
   /// The page behind raised cards; a touch deeper than the cards in layered styles.
   final Color canvas;
-  final List<Color> raisedFill, raisedRing, sunkenRing;
-  final Color sunkenFill, sunkenShade, shadowNear, shadowFar;
+  final List<Color> raisedFill, raisedRing, popupFill, sunkenRing;
+  final Color raisedEdge, glassMeniscus, glassHairline;
+  final Color sunkenFill, sunkenShade, fieldBorder, shadowNear, shadowFar;
 
   /// What raised and sunken surfaces fall back to in flat styles.
   final Color flatFill, flatBorder;
 
   bool get layered => style.layered;
+  bool get glass => style.glass;
 
   /// The page colour: [canvas] in layered styles, [flat] otherwise.
   Color canvasOr(Color flat) => layered ? canvas : flat;
 
+  /// Liquid Glass adopts softer concentric squircles for cards/panels and capsules for controls.
+  double glassRadius(double radius) {
+    if (!glass || radius >= 99) return radius;
+    if (radius <= 5) return radius + 1;
+    if (radius <= 8.5) return 999;
+    if (radius <= 12.5) return 18;
+    if (radius <= 14.5) return 22;
+    return radius;
+  }
+
   /// Two soft shadows under a raised surface; [lift] raises the far one (cards 1, hovered 1.8, dialogs ~3).
-  List<BoxShadow> shadows([double lift = 1]) => layered
-      ? [
-          BoxShadow(color: shadowNear, blurRadius: 2, offset: const Offset(0, 1)),
-          BoxShadow(color: shadowFar, blurRadius: 14 * lift, offset: Offset(0, 5 * lift), spreadRadius: -3),
-        ]
-      : const [];
+  List<BoxShadow> shadows([double lift = 1]) {
+    if (!layered) return const [];
+    if (glass) {
+      return [
+        BoxShadow(color: shadowNear, blurRadius: 3, offset: const Offset(0, 1)),
+        BoxShadow(color: shadowFar, blurRadius: 22 * lift, offset: Offset(0, 8 * lift), spreadRadius: -5),
+      ];
+    }
+    return [
+      BoxShadow(color: shadowNear, blurRadius: 2, offset: const Offset(0, 1)),
+      BoxShadow(color: shadowFar, blurRadius: 14 * lift, offset: Offset(0, 5 * lift), spreadRadius: -3),
+    ];
+  }
 
   @override
   StyleTokens copyWith() => this;
@@ -109,7 +181,95 @@ class StyleTokens extends ThemeExtension<StyleTokens> {
 LinearGradient _vertical(List<Color> colors) =>
     LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: colors);
 
-/// A raised surface: bevel ring, soft vertical fill and two shadows. Flat styles draw a plain bordered surface.
+/// Optical Liquid Glass rim: a clear center, a soft curved inner meniscus glow along the perimeter,
+/// a crisp dual-corner Fresnel specular highlight (top-left & bottom-right), and an outer micro-hairline.
+class GlassRimPainter extends CustomPainter {
+  const GlassRimPainter({
+    required this.ring,
+    required this.radius,
+    required this.meniscus,
+    this.hairline = Colors.transparent,
+    this.sweep = true,
+  });
+
+  final List<Color> ring;
+  final double radius;
+  final Color meniscus, hairline;
+  final bool sweep;
+
+  static const _sweepStops = [0.0, 0.13, 0.37, 0.63, 0.88];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 1 || size.height <= 1) return;
+    final maxR = math.min(size.width, size.height) / 2;
+    final r = math.min(radius, maxR);
+    final bounds = Offset.zero & size;
+    final clipRRect = RRect.fromRectAndRadius(bounds, Radius.circular(r));
+
+    // 1. Curved inner meniscus glow: clipped strictly inside the glass boundary, leaving the center crystal clear.
+    if (meniscus.a > 0 && size.width > 6 && size.height > 6) {
+      final blur = (math.min(size.width, size.height) * .12).clamp(1.8, 4.0);
+      final stroke = (blur * 1.15).clamp(2.0, 4.5);
+      canvas.save();
+      canvas.clipRRect(clipRRect);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(bounds.deflate(stroke * .35), Radius.circular(math.max(0, r - stroke * .35))),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke
+          ..color = meniscus
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur),
+      );
+      canvas.restore();
+    }
+
+    // 2. Subtle outer containment hairline so clear glass stays crisp on pale canvases.
+    if (hairline.a > 0) {
+      final outer = bounds.deflate(.35);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(outer, Radius.circular(math.max(0, r - .35))),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = .75
+          ..color = hairline,
+      );
+    }
+
+    // 3. Dual-corner Fresnel specular rim (peaking at top-left & bottom-right curves).
+    if (ring.isNotEmpty && ring.any((c) => c.a > 0)) {
+      final rimRect = bounds.deflate(.75);
+      final rimRRect = RRect.fromRectAndRadius(rimRect, Radius.circular(math.max(0, r - .75)));
+      final paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.25;
+      if (sweep && ring.length == 5) {
+        paint.shader = SweepGradient(
+          colors: [...ring, ring.first],
+          stops: const [..._sweepStops, 1.0],
+        ).createShader(rimRect);
+      } else {
+        paint.shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: ring,
+        ).createShader(rimRect);
+      }
+      canvas.drawRRect(rimRRect, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(GlassRimPainter old) =>
+      old.radius != radius ||
+      old.meniscus != meniscus ||
+      old.hairline != hairline ||
+      old.sweep != sweep ||
+      !listEquals(old.ring, ring);
+}
+
+/// A raised surface: bevel ring, soft vertical fill and two shadows (or translucent Liquid Glass with Fresnel rim).
+/// Flat styles draw a plain bordered surface.
 class RaisedSurface extends StatelessWidget {
   const RaisedSurface({
     super.key,
@@ -123,7 +283,23 @@ class RaisedSurface extends StatelessWidget {
     this.fill,
     this.ring,
     this.shadows,
-  });
+  }) : _accent = null,
+       _hovered = false;
+
+  const RaisedSurface._accent(
+    Color this._accent,
+    this._hovered, {
+    super.key,
+    this.child,
+    this.radius = 8,
+    this.padding,
+    this.width,
+    this.height,
+    this.alignment,
+  }) : lift = 1,
+       fill = null,
+       ring = null,
+       shadows = null;
 
   /// A filled accent surface, e.g. the primary button body.
   factory RaisedSurface.accent(
@@ -136,30 +312,17 @@ class RaisedSurface extends StatelessWidget {
     double? height,
     AlignmentGeometry? alignment,
     bool hovered = false,
-  }) {
-    final body = hovered ? Color.lerp(color, Colors.white, .06)! : color;
-    return RaisedSurface(
-      key: key,
-      radius: radius,
-      padding: padding,
-      width: width,
-      height: height,
-      alignment: alignment,
-      fill: [body, body],
-      ring: [Color.lerp(body, Colors.white, .18)!, Color.lerp(body, Colors.black, .18)!],
-      // Neutral shadows only; a coloured glow smears under the button.
-      shadows: [
-        BoxShadow(color: Colors.black.withValues(alpha: .16), blurRadius: 2, offset: const Offset(0, 1)),
-        BoxShadow(
-          color: Colors.black.withValues(alpha: hovered ? .12 : .08),
-          blurRadius: hovered ? 10 : 6,
-          offset: const Offset(0, 3),
-          spreadRadius: -2,
-        ),
-      ],
-      child: child,
-    );
-  }
+  }) => RaisedSurface._accent(
+    color,
+    hovered,
+    key: key,
+    radius: radius,
+    padding: padding,
+    width: width,
+    height: height,
+    alignment: alignment,
+    child: child,
+  );
 
   final Widget? child;
   final double radius;
@@ -169,11 +332,13 @@ class RaisedSurface extends StatelessWidget {
   final double lift;
   final List<Color>? fill, ring;
   final List<BoxShadow>? shadows;
+  final Color? _accent;
+  final bool _hovered;
 
   @override
   Widget build(BuildContext context) {
     final t = StyleTokens.of(context);
-    if (!t.layered && fill == null) {
+    if (!t.layered && fill == null && _accent == null) {
       return Container(
         width: width,
         height: height,
@@ -187,16 +352,105 @@ class RaisedSurface extends StatelessWidget {
         child: child,
       );
     }
+    if (_accent != null) {
+      final color = _accent;
+      final body = _hovered ? Color.lerp(color, Colors.white, t.glass ? .08 : .06)! : color;
+      if (t.glass) {
+        final r = t.glassRadius(radius);
+        final hi = Colors.white.withValues(alpha: _hovered ? .86 : .76);
+        final mid = Colors.white.withValues(alpha: .46);
+        final lo = Colors.white.withValues(alpha: .12);
+        return CustomPaint(
+          foregroundPainter: GlassRimPainter(
+            ring: [lo, mid, lo, hi, lo],
+            radius: r,
+            meniscus: Colors.white.withValues(alpha: _hovered ? .36 : .28),
+          ),
+          child: Container(
+            width: width,
+            height: height,
+            padding: const EdgeInsets.all(1),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(r),
+              // Uniform luminous tinted glass — no metallic gradient.
+              gradient: _vertical([body.withValues(alpha: .88), body.withValues(alpha: .88)]),
+              boxShadow: [
+                BoxShadow(color: Colors.black.withValues(alpha: .12), blurRadius: 3, offset: const Offset(0, 1)),
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: _hovered ? .16 : .1),
+                  blurRadius: _hovered ? 16 : 12,
+                  offset: const Offset(0, 5),
+                  spreadRadius: -3,
+                ),
+              ],
+            ),
+            child: Container(padding: padding, alignment: alignment, child: child),
+          ),
+        );
+      }
+      return CustomPaint(
+        foregroundPainter: _Ring([Color.lerp(body, Colors.white, .18)!, Color.lerp(body, Colors.black, .18)!], radius),
+        child: Container(
+          width: width,
+          height: height,
+          padding: const EdgeInsets.all(1),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(radius),
+            gradient: _vertical([body, body]),
+            // Neutral shadows only; a coloured glow smears under the button.
+            boxShadow: [
+              BoxShadow(color: Colors.black.withValues(alpha: .16), blurRadius: 2, offset: const Offset(0, 1)),
+              BoxShadow(
+                color: Colors.black.withValues(alpha: _hovered ? .12 : .08),
+                blurRadius: _hovered ? 10 : 6,
+                offset: const Offset(0, 3),
+                spreadRadius: -2,
+              ),
+            ],
+          ),
+          child: Container(padding: padding, alignment: alignment, child: child),
+        ),
+      );
+    }
+    final activeFill = fill ?? t.raisedFill;
+    final activeRing = ring ?? t.raisedRing;
+    if (t.glass) {
+      final r = t.glassRadius(radius);
+      final clearFill = activeFill.every((c) => c.a == 0);
+      final customRing = ring != null;
+      return CustomPaint(
+        foregroundPainter: clearFill && activeRing.every((c) => c.a == 0)
+            ? null
+            : GlassRimPainter(
+                ring: activeRing,
+                radius: r,
+                meniscus: clearFill ? Colors.transparent : t.glassMeniscus,
+                hairline: clearFill || customRing ? Colors.transparent : t.glassHairline,
+                sweep: !customRing,
+              ),
+        child: Container(
+          width: width,
+          height: height,
+          padding: const EdgeInsets.all(1),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(r),
+            gradient: _vertical(activeFill),
+            boxShadow: shadows ?? t.shadows(lift),
+          ),
+          child: Container(padding: padding, alignment: alignment, child: child),
+        ),
+      );
+    }
     // The edge is a 1 px stroke over the fill, so a translucent fill never tints itself with the edge colour.
     return CustomPaint(
-      foregroundPainter: _Ring(ring ?? t.raisedRing, radius),
+      foregroundPainter: _Ring(activeRing, radius),
       child: Container(
         width: width,
         height: height,
         padding: const EdgeInsets.all(1),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(radius),
-          gradient: _vertical(fill ?? t.raisedFill),
+          gradient: _vertical(activeFill),
           boxShadow: shadows ?? t.shadows(lift),
         ),
         child: Container(padding: padding, alignment: alignment, child: child),
@@ -214,8 +468,9 @@ class _Ring extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = (Offset.zero & size).deflate(.5);
+    final maxR = math.min(size.width, size.height) / 2;
     canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, Radius.circular(radius - .5)),
+      RRect.fromRectAndRadius(rect, Radius.circular(math.max(0, math.min(radius, maxR) - .5))),
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1
@@ -274,7 +529,21 @@ class _ListRowSurfaceState extends State<ListRowSurface> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final hover = widget.enabled && _hovered;
     final selected = widget.selected;
-    final radius = widget.borderRadius?.topLeft.x ?? 7;
+    final glass = tokens.glass;
+    final radius = glass ? 10.0 : (widget.borderRadius?.topLeft.x ?? 7);
+    final fill = selected
+        ? List.filled(
+            2,
+            primary.withValues(alpha: (glass ? (dark ? .2 : .11) : (dark ? .18 : .09)) + (hover ? .03 : 0)),
+          )
+        : glass
+        ? List.filled(2, Colors.white.withValues(alpha: dark ? .07 : .48))
+        : List.filled(2, Theme.of(context).colorScheme.onSurface.withValues(alpha: dark ? .07 : .045));
+    final ring = selected
+        ? List.filled(2, primary.withValues(alpha: dark ? .52 : .4))
+        : glass
+        ? [Colors.white.withValues(alpha: dark ? .2 : .85), Colors.white.withValues(alpha: dark ? .05 : .25)]
+        : List.filled(2, Colors.transparent);
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -289,12 +558,10 @@ class _ListRowSurfaceState extends State<ListRowSurface> {
               bottom: widget.inset.bottom,
               child: RaisedSurface(
                 radius: radius,
-                // Flat tints, no shadow: a light accent wash with a crisp accent edge; neutral on hover.
+                // Flat tints, no shadow: a light accent wash with a crisp accent edge; neutral/glass on hover.
                 shadows: const [],
-                fill: selected
-                    ? List.filled(2, primary.withValues(alpha: (dark ? .18 : .09) + (hover ? .03 : 0)))
-                    : List.filled(2, Theme.of(context).colorScheme.onSurface.withValues(alpha: dark ? .07 : .045)),
-                ring: List.filled(2, selected ? primary.withValues(alpha: dark ? .55 : .45) : Colors.transparent),
+                fill: fill,
+                ring: ring,
               ),
             ),
           Material(
@@ -336,6 +603,29 @@ class SunkenSurface extends StatelessWidget {
       );
     }
     final shadeStop = height == null ? .2 : (5 / height!).clamp(.05, .5);
+    if (t.glass) {
+      final r = t.glassRadius(radius);
+      // Stroke the etched rim on top so it never tints the translucent glass interior.
+      return CustomPaint(
+        foregroundPainter: _Ring(t.sunkenRing, r),
+        child: Container(
+          width: width,
+          height: height,
+          padding: const EdgeInsets.all(1),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(r), color: fill ?? t.sunkenFill),
+          foregroundDecoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(r),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: [0, shadeStop],
+              colors: [t.sunkenShade, t.sunkenShade.withValues(alpha: 0)],
+            ),
+          ),
+          child: Container(padding: padding, child: child),
+        ),
+      );
+    }
     return Container(
       width: width,
       height: height,

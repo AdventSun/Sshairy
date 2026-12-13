@@ -153,15 +153,19 @@ class AppCheckbox extends StatelessWidget {
   }
 }
 
-/// Off track and unchecked well in Cumulus: the sunken fill pulled toward the outline so it reads on the canvas.
+/// Off track and unchecked well in layered styles: pulled toward the outline in Cumulus, translucent well in Glass.
 Color _layeredWell(BuildContext context, bool hovered) {
+  final tokens = StyleTokens.of(context);
   final scheme = Theme.of(context).colorScheme;
   final dark = Theme.of(context).brightness == Brightness.dark;
-  return Color.lerp(
-    StyleTokens.of(context).sunkenFill,
-    hovered ? scheme.outline : scheme.outlineVariant,
-    dark ? .45 : .7,
-  )!;
+  if (tokens.glass) {
+    return Color.lerp(
+      tokens.sunkenFill,
+      hovered ? scheme.outline.withValues(alpha: .45) : scheme.outlineVariant.withValues(alpha: .35),
+      dark ? .25 : .35,
+    )!;
+  }
+  return Color.lerp(tokens.sunkenFill, hovered ? scheme.outline : scheme.outlineVariant, dark ? .45 : .7)!;
 }
 
 /// Cumulus switch: a sunken track (accent-filled when on) with a light raised knob.
@@ -174,8 +178,11 @@ class _LayeredSwitch extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final glass = StyleTokens.of(context).glass;
     final knob = dark ? BrandPalette.of(context).text : Colors.white;
-    final track = enabled && value ? scheme.primary : _layeredWell(context, hovered && enabled);
+    final track = enabled && value
+        ? (glass ? scheme.primary.withValues(alpha: .88) : scheme.primary)
+        : _layeredWell(context, hovered && enabled);
     return Container(
       foregroundDecoration: focused
           ? BoxDecoration(
@@ -187,7 +194,7 @@ class _LayeredSwitch extends StatelessWidget {
         duration: Motion.of(context, Motion.quick),
         tween: ColorTween(end: track),
         builder: (context, color, child) => SunkenSurface(
-          width: 34,
+          width: glass ? 38 : 34,
           height: 20,
           radius: 10,
           padding: const EdgeInsets.all(1),
@@ -199,14 +206,16 @@ class _LayeredSwitch extends StatelessWidget {
           curve: Curves.easeOutCubic,
           alignment: value ? Alignment.centerRight : Alignment.centerLeft,
           child: RaisedSurface(
-            width: 16,
+            width: glass ? 20 : 16,
             height: 16,
             radius: 8,
             fill: [knob, knob],
-            ring: List.filled(2, Colors.black.withValues(alpha: .08)),
+            ring: glass
+                ? [Colors.white.withValues(alpha: .95), Colors.black.withValues(alpha: .08)]
+                : List.filled(2, Colors.black.withValues(alpha: .08)),
             shadows: [
-              BoxShadow(color: Colors.black.withValues(alpha: .22), blurRadius: 2, offset: const Offset(0, 1)),
-              BoxShadow(color: Colors.black.withValues(alpha: .12), blurRadius: 5, offset: const Offset(0, 2)),
+              BoxShadow(color: Colors.black.withValues(alpha: .18), blurRadius: 2, offset: const Offset(0, 1)),
+              BoxShadow(color: Colors.black.withValues(alpha: .1), blurRadius: 5, offset: const Offset(0, 2)),
             ],
           ),
         ),
@@ -227,16 +236,28 @@ class _LayeredCheckbox extends StatelessWidget {
     final palette = BrandPalette.of(context);
     final color = enabled ? scheme.primary : palette.textMuted;
     final box = value
-        ? RaisedSurface(
-            width: 16,
-            height: 16,
-            radius: 4,
-            alignment: Alignment.center,
-            fill: List.filled(2, hovered ? Color.lerp(color, Colors.white, .08)! : color),
-            ring: [Color.lerp(color, Colors.white, .2)!, Color.lerp(color, Colors.black, .14)!],
-            shadows: [BoxShadow(color: Colors.black.withValues(alpha: .15), blurRadius: 2, offset: const Offset(0, 1))],
-            child: Icon(AppIcons.check_rounded, size: 12, color: enabled ? scheme.onPrimary : palette.disabledSurface),
-          )
+        ? (enabled
+              ? RaisedSurface.accent(
+                  color,
+                  width: 16,
+                  height: 16,
+                  radius: 4,
+                  alignment: Alignment.center,
+                  hovered: hovered,
+                  child: Icon(AppIcons.check_rounded, size: 12, color: scheme.onPrimary),
+                )
+              : RaisedSurface(
+                  width: 16,
+                  height: 16,
+                  radius: 4,
+                  alignment: Alignment.center,
+                  fill: List.filled(2, color),
+                  ring: [Color.lerp(color, Colors.white, .2)!, Color.lerp(color, Colors.black, .14)!],
+                  shadows: [
+                    BoxShadow(color: Colors.black.withValues(alpha: .15), blurRadius: 2, offset: const Offset(0, 1)),
+                  ],
+                  child: Icon(AppIcons.check_rounded, size: 12, color: palette.disabledSurface),
+                ))
         : SunkenSurface(width: 16, height: 16, radius: 4, fill: _layeredWell(context, hovered && enabled));
     return Container(
       foregroundDecoration: focused

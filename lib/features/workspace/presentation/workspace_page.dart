@@ -1253,8 +1253,10 @@ class _TabState extends ConsumerState<_Tab> {
     final scheme = Theme.of(context).colorScheme;
     final selected = widget.selected;
     final count = widget.tab.layout.leaves.length;
-    final raised = selected && StyleTokens.of(context).layered;
-    Widget raise(Widget child) => raised ? RaisedSurface(radius: Radii.control, child: child) : child;
+    final tokens = StyleTokens.of(context);
+    final raised = selected && tokens.layered;
+    final tabRadius = tokens.glass ? Radii.pill : Radii.control;
+    Widget raise(Widget child) => raised ? RaisedSurface(radius: tabRadius, child: child) : child;
     return Padding(
       padding: const EdgeInsets.only(right: Space.xs),
       child: Center(
