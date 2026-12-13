@@ -22,6 +22,8 @@ class McpSession {
   final auditId = mcpRandomToken().substring(0, 16);
   final grants = <String, bool>{};
   final localGrants = <String, LocalGrant>{};
+  final localTransfers = <TransferId>{};
+  final transferScope = mcpRandomToken();
   final terminalGrants = <SessionId, ({TerminalHistorySession terminal, bool allowed})>{};
   final requests = <Object, CancellationToken>{};
   final Duration _idleTimeout, _started;

@@ -1089,7 +1089,7 @@ class AgentRuntime extends ChangeNotifier implements AgentAuthority, AgentInvoca
           try {
             final revision = _automaticRevision;
             final request = _unattended
-                ? context.withAuthorization(() => revision == _automaticRevision, unattended: true)
+                ? context.withAuthorization(() => revision == _automaticRevision, unattendedScope: '$_owner-$revision')
                 : context;
             result = id == null || !permitted
                 ? const Err(AppError('notExposed'))

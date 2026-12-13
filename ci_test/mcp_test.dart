@@ -11,7 +11,12 @@ import 'package:sshairy/app/mcp/http.dart';
 import 'package:sshairy/app/mcp/storage.dart';
 import 'package:sshairy/features/ai/api.dart';
 import 'package:sshairy/features/capabilities/api.dart';
+import 'package:sshairy/features/connections/api.dart';
 import 'package:sshairy/features/credentials/api.dart';
+import 'package:sshairy/features/files/adapters/local_fs.dart';
+import 'package:sshairy/features/files/api.dart';
+import 'package:sshairy/features/hosts/api.dart';
+import 'package:sshairy/foundation/file_system.dart' show BoundedListing, FileEntry, PathStyle;
 import 'package:sshairy/features/settings/api.dart';
 import 'package:sshairy/features/terminal/api.dart';
 import 'package:sshairy/foundation/cancellation.dart';
@@ -413,6 +418,178 @@ void main() {
       '-----END OPENSSH PRIVATE KEY-----\ndone',
     );
     expect(result.lines, 3);
+  });
+
+  test('unattended transfers warn once for the batch, revalidate and apply only selected overwrites', () async {
+    final h = _Harness(transfers: true);
+    addTearDown(h.close);
+    h.controller.setSkipApprovals(true);
+    h.routes[localAgentHostId] = 'local-route';
+    h.digests[localAgentHostId] = 'c' * 64;
+    await h.start(
+      mode: McpApprovalMode.automatic,
+      scope: {'first': h.digests[_first]!, localAgentHostId.value: h.digests[localAgentHostId]!},
+    );
+    final session = await h.open();
+    File file(String path) => File.fromUri(h.dir.uri.resolve(path));
+    void put(String path, String text) => file(path)
+      ..createSync(recursive: true)
+      ..writeAsStringSync(text);
+    for (final path in ['a.txt', 'site/b.txt', 'site/ignored.tmp']) {
+      put('local/$path', 'updated');
+      put('remote/$path', 'old');
+    }
+    put('local/new.txt', 'new');
+    put('local/blocked', 'blocked');
+    put('remote/blocked/keep', 'keep');
+    final grant = await h.tool(
+      session,
+      name: 'local_request_access',
+      arguments: {'kind': 'directory', 'purpose': 'Deploy project', 'path': file('local').path},
+    );
+    final args = {
+      'fromGrantId': grant['structuredContent']['grantId'],
+      'paths': ['a.txt', 'site', 'new.txt', 'blocked'],
+      'toHostId': 'first',
+      'targetDir': '/',
+      'exclude': ['*.tmp'],
+    };
+    Future<Map> enqueue(Map<String, Object?> decision) async {
+      final result = await h.tool(session, name: 'transfer_enqueue', arguments: {...args, ...decision});
+      expect(result['isError'], false, reason: '$result');
+      return result['structuredContent'] as Map;
+    }
+
+    final warning = await enqueue({'overwrite': true});
+    expect(warning['warning'], 'conflict');
+    expect(warning['transferIds'], isEmpty);
+    expect(warning['conflictCount'], 3);
+    expect((warning['conflicts'] as List).map((e) => e['path']), ['a.txt', 'site/b.txt', 'blocked']);
+    expect(warning['conflicts'][0]['source']['size'], 7);
+    expect(warning['conflicts'][0]['target']['size'], 3);
+    expect(warning['conflicts'][2]['canOverwrite'], false);
+    expect(jsonEncode(warning), isNot(contains(h.dir.uri.pathSegments.where((s) => s.isNotEmpty).last)));
+    expect(h.container.read(transfersProvider), isEmpty);
+    put('remote/a.txt', 'new server change');
+    final renewed = await enqueue({'conflictToken': warning['conflictToken'], 'overwrite': true});
+    expect(renewed['warning'], 'conflict');
+    expect(renewed['conflictToken'], isNot(warning['conflictToken']));
+    expect(file('remote/new.txt').existsSync(), false);
+    expect(h.container.read(transfersProvider), isEmpty);
+    final queued = await enqueue({
+      'conflictToken': renewed['conflictToken'],
+      'overwriteIds': [2],
+    });
+    expect(queued['transferIds'], hasLength(4));
+    Future<void> settle() async {
+      await h._until(() => h.container.read(transfersProvider).every((t) => !t.state.active));
+      for (final t in h.container.read(transfersProvider)) {
+        expect(t.state, TransferState.completed, reason: '${t.error} ${t.detail}');
+      }
+    }
+
+    await settle();
+    expect(file('remote/a.txt').readAsStringSync(), 'new server change');
+    expect(file('remote/site/b.txt').readAsStringSync(), 'updated');
+    expect(file('remote/site/ignored.tmp').readAsStringSync(), 'old');
+    expect(file('remote/new.txt').readAsStringSync(), 'new');
+    final again = await enqueue({});
+    expect((await enqueue({'conflictToken': again['conflictToken'], 'overwrite': true}))['transferIds'], hasLength(4));
+    await settle();
+    expect(file('remote/a.txt').readAsStringSync(), 'updated');
+    expect(file('remote/blocked/keep').readAsStringSync(), 'keep');
+    final skip = await enqueue({});
+    put('local/new.txt', 'edited after review');
+    final changed = await enqueue({'conflictToken': skip['conflictToken'], 'overwrite': true});
+    expect(changed['warning'], 'conflict');
+    expect(
+      (await enqueue({'conflictToken': changed['conflictToken'], 'overwrite': false}))['transferIds'],
+      hasLength(4),
+    );
+    await settle();
+    expect(file('remote/new.txt').readAsStringSync(), 'new');
+    final last = await enqueue({});
+    final remote = (h.container.read(fileSystemsProvider) as _TransferPool).remote;
+    remote.afterStat = (path) {
+      if (path == '/a.txt') {
+        remote.afterStat = null;
+        put('remote/a.txt', 'changed while queuing');
+      }
+    };
+    final late = await enqueue({'conflictToken': last['conflictToken'], 'overwrite': true});
+    await settle();
+    expect(file('remote/a.txt').readAsStringSync(), 'changed while queuing');
+    Future<List> listed(String session) async {
+      final result = await h.tool(session, name: 'transfer_list', arguments: {});
+      expect(result['isError'], false, reason: '$result');
+      return jsonDecode(result['content'][0]['text'] as String) as List;
+    }
+
+    final status = (await listed(session)).singleWhere((t) => t['id'] == late['transferIds'][0]);
+    expect(status['warning'], 'conflict');
+    expect(status['skipped'], 1);
+    expect(status.containsKey('error'), false);
+    expect(await listed(await h.open()), isEmpty);
+    expect(h.controller.approval, isNull);
+    expect(h.reviewed, 0);
+    await h.container.read(transfersProvider.notifier).saved;
+  });
+
+  test('overwrite tokens stay in one MCP session across remote copies and downloads', () async {
+    final h = _Harness(transfers: true);
+    addTearDown(h.close);
+    h.controller.setSkipApprovals(true);
+    h.routes[localAgentHostId] = 'local-route';
+    h.digests[localAgentHostId] = 'c' * 64;
+    await h.start(mode: McpApprovalMode.automatic, scope: {for (final e in h.digests.entries) e.key.value: e.value});
+    final session = await h.open(), other = await h.open();
+    File put(String path, String text) => File.fromUri(h.dir.uri.resolve(path))
+      ..createSync(recursive: true)
+      ..writeAsStringSync(text);
+    put('remote/src/a.txt', 'remote update');
+    final remote = put('remote/out/a.txt', 'older'), local = put('local/a.txt', 'local');
+    final grant = await h.tool(
+      session,
+      name: 'local_request_access',
+      arguments: {'kind': 'directory', 'purpose': 'Download project', 'path': local.parent.path, 'write': true},
+    );
+    final args = <String, Object?>{
+      'fromHostId': 'first',
+      'paths': ['/src/a.txt'],
+      'toHostId': 'second',
+      'targetDir': '/out',
+    };
+    Future<Map> enqueue(String caller, [Object? token]) async {
+      final result = await h.tool(
+        caller,
+        name: 'transfer_enqueue',
+        arguments: {
+          ...args,
+          if (token != null) ...{'conflictToken': token, 'overwrite': true},
+        },
+      );
+      expect(result['isError'], false, reason: '$result');
+      return result['structuredContent'] as Map;
+    }
+
+    final warning = await enqueue(session);
+    final token = warning['conflictToken'];
+    expect(token, isNotNull);
+    expect((await enqueue(other, token))['warning'], 'conflict');
+    expect(h.container.read(transfersProvider), isEmpty);
+    expect((await enqueue(session, token))['transferIds'], hasLength(1));
+    args
+      ..remove('toHostId')
+      ..['toGrantId'] = grant['structuredContent']['grantId']
+      ..['targetDir'] = '';
+    final changed = await enqueue(session, token);
+    expect(changed['warning'], 'conflict');
+    expect((await enqueue(session, changed['conflictToken']))['transferIds'], hasLength(1));
+    await h._until(() => h.container.read(transfersProvider).every((t) => !t.state.active));
+    expect(remote.readAsStringSync(), 'remote update');
+    expect(local.readAsStringSync(), 'remote update');
+    expect(h.controller.approval, isNull);
+    await h.container.read(transfersProvider.notifier).saved;
   });
 
   test('unattended MCP reads selected screens and local files only in scope', () async {
@@ -1004,9 +1181,59 @@ void main() {
   });
 }
 
+class _RemoteFiles extends LocalFileSystem {
+  _RemoteFiles(String path) : super(root: path);
+  void Function(String)? afterStat;
+
+  @override
+  Future<FileEntry?> stat(String path) async {
+    final result = await super.stat(path);
+    afterStat?.call(path);
+    return result;
+  }
+
+  @override
+  PathStyle get style => PathStyle.posix;
+
+  // Extract names from native paths before presenting them as remote entries.
+  @override
+  Future<BoundedListing> listBounded(
+    String dir, {
+    required int maxScanned,
+    bool Function(String name)? accept,
+    CancellationToken? cancel,
+  }) => LocalFileSystem(root: root).listBounded(dir, maxScanned: maxScanned, accept: accept, cancel: cancel);
+}
+
+class _TransferPool extends FileSystems {
+  _TransferPool(this.remote)
+    : super(
+        ConnectionManager((_, _, _) => throw StateError('unexpected dial')),
+        (id) => Host(id: id, label: 'test', address: 'example.test', username: 'test'),
+      );
+
+  final _RemoteFiles remote;
+
+  @override
+  Future<FsHandle> acquire(
+    HostId? id,
+    ConnectPrompts prompts, {
+    CancellationToken? cancel,
+    DateTime? deadline,
+    bool Function()? isAuthorized,
+  }) async => FsHandle(id == null ? localFiles : remote, () {});
+}
+
 class _Harness {
-  _Harness() {
-    container = ProviderContainer(overrides: [dataDirProvider.overrideWithValue(dir.path), ...appOverrides()]);
+  _Harness({bool transfers = false}) {
+    container = ProviderContainer(
+      overrides: [
+        dataDirProvider.overrideWithValue(dir.path),
+        ...appOverrides(),
+        if (transfers)
+          fileSystemsProvider.overrideWithValue(_TransferPool(_RemoteFiles(dir.uri.resolve('remote').toFilePath()))),
+      ],
+    );
     controller = McpController(
       dispatcher: container.read(capabilityDispatcherProvider),
       backend: () => backend,

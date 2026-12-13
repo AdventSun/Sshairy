@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -11,12 +12,16 @@ import '../../../foundation/file_system.dart';
 import '../../../foundation/ids.dart';
 import '../../../foundation/json_file.dart';
 import '../../../foundation/name_patterns.dart';
+import '../../../foundation/secret_redaction.dart';
 import '../../connections/api.dart';
 import '../../hosts/api.dart';
 import '../../settings/api.dart';
+import '../adapters/text_digest.dart';
 import '../domain/transfer.dart';
 import 'file_ops.dart';
 import 'file_systems.dart';
+
+part 'transfer_review.dart';
 
 /// What the transfer queue asks the user; registered by the window so queued work can ask from anywhere.
 abstract interface class TransferUi {
@@ -108,12 +113,14 @@ class TransferManager extends Notifier<List<Transfer>> {
     DateTime? deadline,
     bool Function()? isAuthorized,
     bool unattended = false,
+    TransferReview? review,
     List<String> exclude = const [],
   }) {
     if (_closing || paths.isEmpty) return const [];
+    if (review != null && (!unattended || review.warning != null)) throw const OpFailure('invalidArgument');
     final authority = !unattended && cancel == null && deadline == null && isAuthorized == null
         ? null
-        : _TransferAuthority(cancel, deadline, isAuthorized, unattended);
+        : _TransferAuthority(cancel, deadline, isAuthorized, unattended, review);
     if (authority != null && !authority.current) throw const OpFailure('scopeChanged');
     for (final h in [?from, ?to]) {
       _pool.remember(h);
@@ -360,7 +367,7 @@ class TransferManager extends Notifier<List<Transfer>> {
       } else {
         throw const OpFailure('unsupportedType');
       }
-      _finish(job, TransferState.completed);
+      _finish(job, TransferState.completed, detail: job.lateConflict ? 'conflict' : '');
     } on _PausedAt catch (p) {
       _park(job, entry!, p);
     } on _Stopped {
@@ -517,6 +524,11 @@ class TransferManager extends Notifier<List<Transfer>> {
   /// Asks about one conflict at a time, so parallel transfers do not stack dialogs; an answer for the whole
   /// batch given meanwhile settles the waiting ones without asking again.
   Future<ConflictChoice> _decide(_Job job, Conflict c) async {
+    if (job.authority?.review case final review?) {
+      final choice = review._choice(c);
+      if (choice == null) job.lateConflict = true;
+      return choice ?? ConflictChoice.skip;
+    }
     ConflictChoice? remembered() => _policy[job.transfer.batch]?[c.kind];
     if (remembered() case final choice?) return choice;
     final ui = this.ui;
@@ -597,7 +609,8 @@ class TransferManager extends Notifier<List<Transfer>> {
 }
 
 class _TransferAuthority {
-  _TransferAuthority(this.cancel, this.deadline, this.isAuthorized, this.unattended);
+  _TransferAuthority(this.cancel, this.deadline, this.isAuthorized, this.unattended, this.review);
+  final TransferReview? review;
   final bool unattended;
   final CancellationToken? cancel;
   final DateTime? deadline;
@@ -637,6 +650,7 @@ class _Job {
 
   final Transfer transfer;
   final _TransferAuthority? authority;
+  bool lateConflict = false;
   bool Function()? currentHandles;
   final stop = CancellationToken();
 
@@ -765,6 +779,7 @@ class _Copy {
         _until(_src.read(from), parkable: _job.singleFile == true),
         expectedSize: incoming.size,
         replacing: baseline,
+        preservePermissions: _job.authority?.review != null,
         part: part,
         onProgress: (n) => _job.progressed(base + n),
         onPhase: (p) => _job.phase = p,
@@ -776,6 +791,18 @@ class _Copy {
       );
     } on Paused catch (p) {
       throw _PausedAt(path, part, baseline, p.written);
+    } on OpFailure catch (e) {
+      if (e.code != 'targetChanged' || _job.authority?.review == null) rethrow;
+      _job.lateConflict = true;
+      _job.skipped++;
+      return;
+    } on FsError catch (e) {
+      if (e.kind != FsFailure.exists || _job.phase != TransferPhase.publishing || _job.authority?.review == null) {
+        rethrow;
+      }
+      _job.lateConflict = true;
+      _job.skipped++;
+      return;
     }
     _job.check();
     _job.files++;

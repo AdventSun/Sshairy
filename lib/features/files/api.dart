@@ -16,7 +16,7 @@ export 'application/file_systems.dart'
 export 'application/open_with.dart' show editorAppsProvider, editorLauncherProvider;
 export 'domain/open_with.dart' show OpenWithApp, EditorLauncher, EditorLaunch, EditorExit;
 export 'domain/transfer.dart' show FileEnd, Transfer, TransferState;
-export 'application/transfers.dart' show transfersProvider, TransferManager, TransferUi;
+export 'application/transfers.dart' show transfersProvider, TransferManager, TransferReview, TransferUi;
 export 'presentation/file_text.dart' show fileError;
 export 'presentation/files_page.dart';
 export 'presentation/mobile_files_page.dart' show MobileFilesPage;

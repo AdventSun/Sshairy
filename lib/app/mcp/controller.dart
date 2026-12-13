@@ -456,7 +456,7 @@ class McpController extends ChangeNotifier {
     final context = RequestContext(
       Origin.externalAgent,
       authority: authority,
-      unattended: authority._unattended,
+      unattendedScope: authority._unattended ? session.transferScope : null,
       cancellation: cancel,
       authorizationIsCurrent: () => session.current,
     );
@@ -694,6 +694,23 @@ class McpCall implements AgentAuthority, AgentInvocation {
     if (route == null || (_mode == McpApprovalMode.automatic && !_owner.inAutomaticScope(host, routes))) return false;
     (_listedRoutes ??= {})[host] = route;
     return true;
+  }
+
+  void rememberLocalTransfers(List<TransferId> ids, Iterable<TransferId> retained) {
+    if (!_unattended) return;
+    _session.localTransfers
+      ..retainAll(retained)
+      ..addAll(ids);
+  }
+
+  bool canSeeTransfer(TransferId id, HostId? from, HostId? to) {
+    if (from != null && to != null) return canSeeHost(from) && canSeeHost(to);
+    final remote = from ?? to;
+    return remote != null &&
+        _unattended &&
+        _session.localTransfers.contains(id) &&
+        canSeeHost(localAgentHostId) &&
+        canSeeHost(remote);
   }
 
   LocalGrant? localGrant(String id) => bound ? _session.localGrants[id] : null;

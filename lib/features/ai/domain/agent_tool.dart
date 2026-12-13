@@ -219,7 +219,7 @@ const agentTools = <AgentTool>[
   AgentTool(
     'transfer_enqueue',
     'transfer.enqueue',
-    'Queue a copy between authorized ends. A remote end uses fromHostId/toHostId with absolute POSIX paths; this computer uses fromGrantId/toGrantId with paths relative to that grant. At least one end must be remote; a local target needs a write grant. Use exclude for name patterns such as node_modules, .git or build when uploading a project; credential files are always left out.',
+    'Queue a copy between authorized ends. A remote end uses fromHostId/toHostId with absolute POSIX paths; this computer uses fromGrantId/toGrantId with paths relative to that grant. At least one end must be remote; a local target needs a write grant. Use exclude for name patterns such as node_modules, .git or build when uploading a project; credential files are always left out. A conflict warning means nothing was queued. Decide from the user intent and both versions, then repeat the same batch with conflictToken and overwrite=true for all replaceable conflicts, false to skip conflicts, or overwriteIds for selected IDs only. Never assume permission to replace unseen items. Check transfer_list for completion and late conflicts.',
     hostFields: ['fromHostId', 'toHostId'],
     localFields: {'fromHostId': 'fromGrantId', 'toHostId': 'toGrantId'},
     grantFields: ['fromGrantId', 'toGrantId'],

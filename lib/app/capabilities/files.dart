@@ -7,9 +7,10 @@ import '../../foundation/file_system.dart';
 import '../../foundation/ids.dart';
 import '../../foundation/result.dart';
 import '../../features/capabilities/api.dart';
+import '../../features/connections/api.dart' show ConnectError;
 import '../../features/hosts/api.dart';
 import '../../features/files/api.dart';
-import '../../features/ai/api.dart' show localSensitiveExcludes;
+import '../../features/ai/api.dart' show localSensitiveExcludes, localSensitivePath;
 import '../../foundation/secret_redaction.dart';
 import '../mcp/controller.dart';
 import 'local_files.dart';
@@ -282,11 +283,7 @@ List<Capability> fileCapabilities(Ref ref) {
       (_, c) async => Ok([
         for (final t in ref.read(transfersProvider))
           if (!t.sessionOnly &&
-              (c.authority is! McpCall ||
-                  t.source.host != null &&
-                      t.target.host != null &&
-                      (c.authority as McpCall).canSeeHost(t.source.host!) &&
-                      (c.authority as McpCall).canSeeHost(t.target.host!)))
+              (c.authority is! McpCall || (c.authority as McpCall).canSeeTransfer(t.id, t.source.host, t.target.host)))
             c.origin.isAgent
                 ? {
                     'id': t.id.value,
@@ -296,6 +293,7 @@ List<Capability> fileCapabilities(Ref ref) {
                     'files': t.files,
                     if (t.totalFiles != null) 'totalFiles': t.totalFiles,
                     if (t.skipped > 0) 'skipped': t.skipped,
+                    if (t.state == TransferState.completed && t.detail == 'conflict') 'warning': 'conflict',
                     if (t.error != null) 'error': t.error,
                   }
                 : transferDto(t),
@@ -321,6 +319,18 @@ List<Capability> fileCapabilities(Ref ref) {
           },
           'fromGrantId': {'type': 'string', 'description': 'local grant whose relative paths are uploaded'},
           'toGrantId': {'type': 'string', 'description': 'local write grant that receives a download'},
+          'conflictToken': {'type': 'string', 'description': 'Token from a conflict warning for this exact batch'},
+          'overwrite': {
+            'type': 'boolean',
+            'description': 'With conflictToken, replace all eligible files or skip conflicts',
+          },
+          'overwriteIds': {
+            'type': 'array',
+            'uniqueItems': true,
+            'maxItems': 200,
+            'items': {'type': 'integer', 'minimum': 1},
+            'description': 'With conflictToken, replace only these conflict IDs instead of using overwrite',
+          },
           'exclude': {
             'type': 'array',
             'maxItems': 64,
@@ -375,6 +385,47 @@ List<Capability> fileCapabilities(Ref ref) {
           }
           _checkRequest(c);
         }
+        TransferReview? review;
+        if (c.unattendedScope case final scope?) {
+          try {
+            review = await TransferReview.inspect(
+              pool: pool(),
+              scope: scope,
+              canOverwrite: (path) {
+                if (to == null) return !localSensitivePath(path.split(RegExp(r'[\\/]')));
+                try {
+                  _checkAgentPath(path);
+                  return true;
+                } on OpFailure {
+                  return false;
+                }
+              },
+              from: from?.id,
+              to: to?.id,
+              fromGrant: a.optional<String>('fromGrantId'),
+              toGrant: a.optional<String>('toGrantId'),
+              paths: sources,
+              targetDir: targetDir,
+              exclude: exclude,
+              cancel: c.cancellation,
+              deadline: c.deadline,
+              isCurrent: () => c.isCurrent,
+              conflictToken: a.optional<String>('conflictToken'),
+              overwrite: a.optional<bool>('overwrite'),
+              overwriteIds: a.optional<List<Object?>>('overwriteIds')?.cast<num>().map((n) => n.toInt()).toSet(),
+            );
+            _checkRequest(c);
+            if (review.warning case final warning?) return Ok(warning);
+          } on FsError catch (e) {
+            return Err(AppError(e.kind.name));
+          } on OpFailure catch (e) {
+            return Err(AppError(e.code));
+          } on ConnectError {
+            return const Err(AppError('connect'));
+          }
+        } else if (a.has('conflictToken') || a.has('overwrite') || a.has('overwriteIds')) {
+          return const Err(AppError('invalidArgument'));
+        }
         final ids = transfers().enqueue(
           from: from,
           paths: sources,
@@ -384,8 +435,12 @@ List<Capability> fileCapabilities(Ref ref) {
           deadline: c.origin.isAgent ? c.deadline : null,
           isAuthorized: c.origin.isAgent ? () => c.isCurrent : null,
           unattended: c.unattended,
+          review: review,
           exclude: exclude,
         );
+        if (c.authority case final McpCall call when from == null || to == null) {
+          call.rememberLocalTransfers(ids, ref.read(transfersProvider).map((t) => t.id));
+        }
         return Ok({
           'transferIds': [for (final id in ids) id.value],
         });
