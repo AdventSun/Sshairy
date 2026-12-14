@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,8 +8,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../design/brand.dart';
 import '../../../design/controls.dart';
 import '../../../design/dialog.dart';
+import '../../../design/popup.dart';
 import '../../../design/privacy.dart';
 import '../../../design/select.dart';
+import '../../../design/style_preview.dart';
 import '../../../design/theme.dart';
 import '../../../design/theme_names.dart';
 import '../../../foundation/app_info.dart';
@@ -147,7 +150,7 @@ class _MobileWorkspaceState extends ConsumerState<MobileWorkspace> with WidgetsB
     final linkClient = ref.watch(linkClientControllerProvider);
     if (_tab == _MobileNavTab.airy) _airyBuilt = true;
     final agentRuntime = _airyBuilt ? ref.watch(agentRuntimeProvider) : null;
-    final keepAliveEnabled = ref.watch(settingsProvider).get(SettingKeys.mobileKeepAlive);
+    final keepAliveEnabled = ref.watch(settingsProvider.select((s) => s.get(SettingKeys.mobileKeepAlive)));
 
     final activeTab = state.activeTab ?? state.tabs.firstOrNull;
     final activeLeaf = activeTab?.layout.focusedLeaf;
@@ -162,7 +165,9 @@ class _MobileWorkspaceState extends ConsumerState<MobileWorkspace> with WidgetsB
     final hasAppBg = ref.watch(settingsProvider.select((s) => s.get(imageSetting(BackgroundSlot.app)) != null));
 
     final useRail = MediaQuery.sizeOf(context).width >= MobileSize.railBreakpoint;
-    final pageBackdrop = BackgroundImageView(slot: BackgroundSlot.app, baseColor: palette.background);
+    final tokens = StyleTokens.of(context);
+    final canvas = tokens.canvasOr(palette.background);
+    final pageBackdrop = BackgroundImageView(slot: BackgroundSlot.app, baseColor: canvas);
     final pages = <(bool, Widget)>[
       (
         _tab == _MobileNavTab.hosts,
@@ -254,7 +259,7 @@ class _MobileWorkspaceState extends ConsumerState<MobileWorkspace> with WidgetsB
     final shell = Stack(
       children: [
         Positioned.fill(
-          child: BackgroundImageView(slot: BackgroundSlot.app, baseColor: palette.background),
+          child: BackgroundImageView(slot: BackgroundSlot.app, baseColor: canvas),
         ),
         Scaffold(
           key: const ValueKey('mobile-workspace'),
@@ -269,6 +274,16 @@ class _MobileWorkspaceState extends ConsumerState<MobileWorkspace> with WidgetsB
                         final airyAlert =
                             agentRuntime != null &&
                             (agentRuntime.busy || agentRuntime.approval != null || agentRuntime.hostApproval != null);
+                        if (tokens.layered) {
+                          return _MobileLayeredNavRail(
+                            key: const ValueKey('mobile-nav-rail'),
+                            selected: _tab,
+                            airyAlert: airyAlert,
+                            linkConnected: linkClient.connected,
+                            approvals: approvals,
+                            onSelect: (tab) => setState(() => _tab = tab),
+                          );
+                        }
                         return Material(
                           color: navSurface,
                           child: SafeArea(
@@ -344,6 +359,16 @@ class _MobileWorkspaceState extends ConsumerState<MobileWorkspace> with WidgetsB
                     final airyAlert =
                         agentRuntime != null &&
                         (agentRuntime.busy || agentRuntime.approval != null || agentRuntime.hostApproval != null);
+                    if (tokens.layered) {
+                      return _MobileLayeredNavBar(
+                        key: const ValueKey('mobile-bottom-nav'),
+                        selected: _tab,
+                        airyAlert: airyAlert,
+                        linkConnected: linkClient.connected,
+                        approvals: approvals,
+                        onSelect: (tab) => setState(() => _tab = tab),
+                      );
+                    }
                     return NavigationBar(
                       key: const ValueKey('mobile-bottom-nav'),
                       height: 64,
@@ -414,12 +439,21 @@ class _MobileTabHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = BrandPalette.of(context);
     final scheme = Theme.of(context).colorScheme;
-    return Container(
+    final tokens = StyleTokens.of(context);
+    final bar = Container(
       height: 52,
       padding: const EdgeInsets.symmetric(horizontal: Space.lg),
       decoration: BoxDecoration(
-        color: palette.background.withValues(alpha: .82),
-        border: Border(bottom: BorderSide(color: scheme.outlineVariant.withValues(alpha: .28))),
+        color: tokens.glass
+            ? tokens.popupFill.first
+            : tokens.layered
+            ? tokens.canvas.withValues(alpha: .92)
+            : palette.background.withValues(alpha: .82),
+        border: Border(
+          bottom: BorderSide(
+            color: tokens.glass ? tokens.raisedEdge : scheme.outlineVariant.withValues(alpha: .28),
+          ),
+        ),
       ),
       child: Row(
         children: [
@@ -434,6 +468,10 @@ class _MobileTabHeader extends StatelessWidget {
           ?trailing,
         ],
       ),
+    );
+    if (!tokens.glass) return bar;
+    return ClipRect(
+      child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20), child: bar),
     );
   }
 }
@@ -502,6 +540,58 @@ class _ActiveSessionCapsule extends StatelessWidget {
         ? l.linkMirrorTag
         : l.linkProxyTag;
 
+    final tokens = StyleTokens.of(context);
+    final radius = tokens.glass ? Radii.pill : 16.0;
+    final body = InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(radius),
+      child: SizedBox(
+        height: 48,
+        child: Padding(
+          padding: const EdgeInsets.only(left: Space.md, right: Space.xs),
+          child: Row(
+            children: [
+              ListenableBuilder(listenable: session, builder: (_, _) => SessionStatusIcon(session.status)),
+              const SizedBox(width: Space.sm),
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: Motion.of(context, Motion.quick),
+                  switchInCurve: Motion.enter,
+                  switchOutCurve: Motion.exit,
+                  layoutBuilder: (current, previous) =>
+                      Stack(alignment: Alignment.centerLeft, children: [...previous, ?current]),
+                  child: PrivacyText(
+                    session.title,
+                    key: ValueKey(tab.id),
+                    style: Theme.of(context).textTheme.titleSmall,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: palette.primary.withValues(alpha: .14),
+                  borderRadius: BorderRadius.circular(Radii.pill),
+                ),
+                child: Text(
+                  totalCount > 1 ? '$tag · $totalCount' : tag,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(color: palette.primary),
+                ),
+              ),
+              IconButton(
+                tooltip: l.close,
+                visualDensity: VisualDensity.compact,
+                icon: Icon(AppIcons.close_rounded, size: 18, color: scheme.onSurfaceVariant),
+                onPressed: onClose,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: MobileSize.contentMaxWidth),
@@ -514,63 +604,32 @@ class _ActiveSessionCapsule extends StatelessWidget {
                 onCycle(vx < 0 ? 1 : -1);
               }
             },
-            child: Material(
-              key: const ValueKey('mobile-session-capsule'),
-              color: palette.raised,
-              elevation: 2,
-              borderRadius: BorderRadius.circular(16),
-              child: InkWell(
-                onTap: onTap,
-                borderRadius: BorderRadius.circular(16),
-                child: Container(
-                  height: 48,
-                  padding: const EdgeInsets.only(left: Space.md, right: Space.xs),
-                  decoration: BoxDecoration(
+            child: tokens.layered
+                ? RaisedSurface(
+                    key: const ValueKey('mobile-session-capsule'),
+                    radius: radius,
+                    lift: 1.4,
+                    ring: tokens.glass ? null : List.filled(2, palette.primary.withValues(alpha: .38)),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      borderRadius: BorderRadius.circular(radius),
+                      clipBehavior: Clip.antiAlias,
+                      child: body,
+                    ),
+                  )
+                : Material(
+                    key: const ValueKey('mobile-session-capsule'),
+                    color: palette.raised,
+                    elevation: 2,
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: palette.primary.withValues(alpha: .35)),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: palette.primary.withValues(alpha: .35)),
+                      ),
+                      child: body,
+                    ),
                   ),
-                  child: Row(
-                    children: [
-                      ListenableBuilder(listenable: session, builder: (_, _) => SessionStatusIcon(session.status)),
-                      const SizedBox(width: Space.sm),
-                      Expanded(
-                        child: AnimatedSwitcher(
-                          duration: Motion.of(context, Motion.quick),
-                          switchInCurve: Motion.enter,
-                          switchOutCurve: Motion.exit,
-                          layoutBuilder: (current, previous) =>
-                              Stack(alignment: Alignment.centerLeft, children: [...previous, ?current]),
-                          child: PrivacyText(
-                            session.title,
-                            key: ValueKey(tab.id),
-                            style: Theme.of(context).textTheme.titleSmall,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: palette.primary.withValues(alpha: .14),
-                          borderRadius: BorderRadius.circular(Radii.pill),
-                        ),
-                        child: Text(
-                          totalCount > 1 ? '$tag · $totalCount' : tag,
-                          style: Theme.of(context).textTheme.labelSmall?.copyWith(color: palette.primary),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: l.close,
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(AppIcons.close_rounded, size: 18, color: scheme.onSurfaceVariant),
-                        onPressed: onClose,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
           ),
         ),
       ),
@@ -816,7 +875,7 @@ class _MobileHostsTabState extends ConsumerState<_MobileHostsTab> {
             children: [
               Builder(
                 builder: (context) {
-                  final privacyMode = ref.watch(settingsProvider).privacyMode;
+                  final privacyMode = ref.watch(settingsProvider.select((s) => s.privacyMode));
                   return IconButton(
                     key: const ValueKey('mobile-privacy-mode-toggle'),
                     tooltip: privacyMode ? l.privacyModeDisable : l.privacyModeEnable,
@@ -887,30 +946,52 @@ class _MobileHostsTabState extends ConsumerState<_MobileHostsTab> {
                     padding: EdgeInsets.fromLTRB(inset, Space.md, inset, Space.xl),
                     children: [
                       if (allHosts.isNotEmpty) ...[
-                        TextField(
-                          key: const ValueKey('mobile-hosts-search'),
-                          controller: _search,
-                          onChanged: (_) => setState(() {}),
-                          decoration: InputDecoration(
-                            prefixIcon: Icon(AppIcons.search_rounded, size: 20),
-                            suffixIcon: q.isEmpty
-                                ? null
-                                : IconButton(
-                                    icon: Icon(AppIcons.close_rounded, size: 18),
-                                    onPressed: () {
-                                      _search.clear();
-                                      setState(() {});
-                                    },
-                                  ),
-                            hintText: l.searchHint,
-                            filled: true,
-                            fillColor: palette.surface,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 10),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              borderSide: BorderSide.none,
-                            ),
-                          ),
+                        Builder(
+                          builder: (context) {
+                            final tokens = StyleTokens.of(context);
+                            final field = TextField(
+                              key: const ValueKey('mobile-hosts-search'),
+                              controller: _search,
+                              onChanged: (_) => setState(() {}),
+                              decoration: InputDecoration(
+                                prefixIcon: Icon(AppIcons.search_rounded, size: 20),
+                                suffixIcon: q.isEmpty
+                                    ? null
+                                    : IconButton(
+                                        icon: Icon(AppIcons.close_rounded, size: 18),
+                                        onPressed: () {
+                                          _search.clear();
+                                          setState(() {});
+                                        },
+                                      ),
+                                hintText: l.searchHint,
+                                filled: !tokens.layered,
+                                fillColor: tokens.layered ? Colors.transparent : palette.surface,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 10),
+                                border: tokens.layered
+                                    ? InputBorder.none
+                                    : OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                        borderSide: BorderSide.none,
+                                      ),
+                                enabledBorder: tokens.layered
+                                    ? InputBorder.none
+                                    : OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                        borderSide: BorderSide.none,
+                                      ),
+                                focusedBorder: tokens.layered
+                                    ? InputBorder.none
+                                    : OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                        borderSide: BorderSide(color: scheme.primary, width: 1.5),
+                                      ),
+                              ),
+                            );
+                            return tokens.layered
+                                ? SunkenSurface(radius: tokens.glass ? Radii.pill : 14, child: field)
+                                : field;
+                          },
                         ),
                         const SizedBox(height: Space.md),
                       ],
@@ -930,81 +1011,101 @@ class _MobileHostsTabState extends ConsumerState<_MobileHostsTab> {
                             itemCount: desktopSessions.length + desktopLocalShells.length,
                             separatorBuilder: (_, _) => const SizedBox(width: Space.sm),
                             itemBuilder: (context, index) {
-                              if (index < desktopSessions.length) {
-                                final s = desktopSessions[index];
+                              final tokens = StyleTokens.of(context);
+                              final pillRadius = tokens.glass ? Radii.pill : 16.0;
+                              Widget wrapPill({
+                                required Color borderColor,
+                                required VoidCallback onTap,
+                                VoidCallback? onLongPress,
+                                required Widget child,
+                              }) {
+                                final inner = InkWell(
+                                  borderRadius: BorderRadius.circular(pillRadius),
+                                  onTap: onTap,
+                                  onLongPress: onLongPress,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: Space.md),
+                                    child: Center(child: child),
+                                  ),
+                                );
+                                if (tokens.layered) {
+                                  return RaisedSurface(
+                                    radius: pillRadius,
+                                    ring: tokens.glass ? null : List.filled(2, borderColor),
+                                    child: Material(
+                                      type: MaterialType.transparency,
+                                      borderRadius: BorderRadius.circular(pillRadius),
+                                      clipBehavior: Clip.antiAlias,
+                                      child: inner,
+                                    ),
+                                  );
+                                }
                                 return Material(
                                   color: palette.surface,
                                   borderRadius: BorderRadius.circular(16),
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(16),
-                                    onTap: () async {
-                                      if (s.status != 'connected') {
-                                        final ok = await linkClient.connectDesktopSession(s.sessionId);
-                                        if (!ok || !mounted) return;
-                                      }
-                                      linkClient.openMirroredSessionInWorkspace(s);
-                                      widget.onOpenedTerminal();
-                                    },
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: Space.md),
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(16),
-                                        border: Border.all(color: palette.primary.withValues(alpha: .35)),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            s.isLocal ? AppIcons.terminal_rounded : AppIcons.dns_outlined,
-                                            size: 16,
-                                            color: palette.primary,
-                                          ),
-                                          const SizedBox(width: Space.xs),
-                                          ConstrainedBox(
-                                            constraints: const BoxConstraints(maxWidth: 160),
-                                            child: Text(
-                                              s.title,
-                                              style: Theme.of(context).textTheme.labelLarge,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(color: borderColor),
                                     ),
+                                    child: inner,
+                                  ),
+                                );
+                              }
+
+                              if (index < desktopSessions.length) {
+                                final s = desktopSessions[index];
+                                return wrapPill(
+                                  borderColor: palette.primary.withValues(alpha: .35),
+                                  onTap: () async {
+                                    if (s.status != 'connected') {
+                                      final ok = await linkClient.connectDesktopSession(s.sessionId);
+                                      if (!ok || !mounted) return;
+                                    }
+                                    linkClient.openMirroredSessionInWorkspace(s);
+                                    widget.onOpenedTerminal();
+                                  },
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        s.isLocal ? AppIcons.terminal_rounded : AppIcons.dns_outlined,
+                                        size: 16,
+                                        color: palette.primary,
+                                      ),
+                                      const SizedBox(width: Space.xs),
+                                      ConstrainedBox(
+                                        constraints: const BoxConstraints(maxWidth: 160),
+                                        child: Text(
+                                          s.title,
+                                          style: Theme.of(context).textTheme.labelLarge,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 );
                               }
                               final shell = desktopLocalShells[index - desktopSessions.length];
-                              return Material(
-                                color: palette.surface,
-                                borderRadius: BorderRadius.circular(16),
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(16),
-                                  onTap: () {
-                                    linkClient.openProxiedLocalInWorkspace(shell);
-                                    widget.onOpenedTerminal();
-                                  },
-                                  onLongPress: () async {
-                                    final summary = await linkClient.openLocalOnDesktopForMirror(shell.shellId);
-                                    if (summary == null || !mounted) return;
-                                    linkClient.openMirroredSessionInWorkspace(summary);
-                                    widget.onOpenedTerminal();
-                                  },
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: Space.md),
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(16),
-                                      border: Border.all(color: scheme.outlineVariant.withValues(alpha: .45)),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(AppIcons.add_rounded, size: 16, color: palette.primary),
-                                        const SizedBox(width: 2),
-                                        Text(shell.name, style: Theme.of(context).textTheme.labelLarge),
-                                      ],
-                                    ),
-                                  ),
+                              return wrapPill(
+                                borderColor: scheme.outlineVariant.withValues(alpha: .45),
+                                onTap: () {
+                                  linkClient.openProxiedLocalInWorkspace(shell);
+                                  widget.onOpenedTerminal();
+                                },
+                                onLongPress: () async {
+                                  final summary = await linkClient.openLocalOnDesktopForMirror(shell.shellId);
+                                  if (summary == null || !mounted) return;
+                                  linkClient.openMirroredSessionInWorkspace(summary);
+                                  widget.onOpenedTerminal();
+                                },
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(AppIcons.add_rounded, size: 16, color: palette.primary),
+                                    const SizedBox(width: 2),
+                                    Text(shell.name, style: Theme.of(context).textTheme.labelLarge),
+                                  ],
                                 ),
                               );
                             },
@@ -1023,14 +1124,14 @@ class _MobileHostsTabState extends ConsumerState<_MobileHostsTab> {
                             separatorBuilder: (_, _) => const SizedBox(width: Space.sm),
                             itemBuilder: (context, index) {
                               final host = quickHosts[index];
-                              return ActionChip(
-                                avatar: Icon(
-                                  host.pinned ? AppIcons.push_pin_rounded : AppIcons.bolt_rounded,
-                                  size: 15,
-                                  color: palette.primary,
+                              return Center(
+                                child: _MobilePillChip(
+                                  icon: host.pinned ? AppIcons.push_pin_rounded : AppIcons.bolt_rounded,
+                                  iconColor: palette.primary,
+                                  label: PrivacyText(host.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  raised: true,
+                                  onTap: () => widget.onOpenHost(host),
                                 ),
-                                label: PrivacyText(host.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                onPressed: () => widget.onOpenHost(host),
                               );
                             },
                           ),
@@ -1045,19 +1146,23 @@ class _MobileHostsTabState extends ConsumerState<_MobileHostsTab> {
                             children: [
                               Padding(
                                 padding: const EdgeInsets.only(right: Space.xs),
-                                child: ChoiceChip(
-                                  label: Text(l.mobileAllGroups),
-                                  selected: _group.isEmpty,
-                                  onSelected: (_) => setState(() => _group = ''),
+                                child: Center(
+                                  child: _MobilePillChip(
+                                    label: Text(l.mobileAllGroups),
+                                    selected: _group.isEmpty,
+                                    onTap: () => setState(() => _group = ''),
+                                  ),
                                 ),
                               ),
                               for (final g in groups)
                                 Padding(
                                   padding: const EdgeInsets.only(right: Space.xs),
-                                  child: ChoiceChip(
-                                    label: Text(g),
-                                    selected: _group == g,
-                                    onSelected: (_) => setState(() => _group = g),
+                                  child: Center(
+                                    child: _MobilePillChip(
+                                      label: Text(g),
+                                      selected: _group == g,
+                                      onTap: () => setState(() => _group = g),
+                                    ),
                                   ),
                                 ),
                             ],
@@ -1114,71 +1219,100 @@ class _MobileHostsTabState extends ConsumerState<_MobileHostsTab> {
     final l = AppLocalizations.of(context);
     final palette = BrandPalette.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final tokens = StyleTokens.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final radius = tokens.glass ? 20.0 : 16.0;
+    final avatar = tokens.layered
+        ? RaisedSurface(
+            width: 40,
+            height: 40,
+            radius: tokens.glass ? 13 : 12,
+            alignment: Alignment.center,
+            shadows: const [],
+            fill: List.filled(2, dark ? palette.primary.withValues(alpha: .18) : Color.lerp(scheme.surface, palette.primary, .1)!),
+            ring: List.filled(2, palette.primary.withValues(alpha: dark ? .24 : .16)),
+            child: Icon(AppIcons.dns_outlined, size: 20, color: palette.primary),
+          )
+        : Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: palette.primary.withValues(alpha: .12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            alignment: Alignment.center,
+            child: Icon(AppIcons.dns_outlined, size: 20, color: palette.primary),
+          );
+    final content = InkWell(
+      key: ValueKey('mobile-host-${host.id.value}'),
+      borderRadius: BorderRadius.circular(radius),
+      onTap: () => widget.onOpenHost(host),
+      onLongPress: () => _openHostActions(host),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.xs, Space.sm),
+        child: Row(
+          children: [
+            avatar,
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: PrivacyText(
+                          host.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                      ),
+                      if (host.pinned) ...[
+                        const SizedBox(width: 4),
+                        Icon(AppIcons.push_pin_rounded, size: 13, color: palette.primary),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  PrivacyText(
+                    host.target,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: mono(context, Theme.of(context).textTheme.bodySmall),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: l.more,
+              icon: Icon(AppIcons.more_vert_rounded, size: 20, color: scheme.onSurfaceVariant),
+              onPressed: () => _openHostActions(host),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (tokens.layered) {
+      return RaisedSurface(
+        radius: radius,
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(radius - 1),
+          clipBehavior: Clip.antiAlias,
+          child: content,
+        ),
+      );
+    }
     return Material(
       color: palette.surface.withValues(alpha: .9),
       borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        key: ValueKey('mobile-host-${host.id.value}'),
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => widget.onOpenHost(host),
-        onLongPress: () => _openHostActions(host),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.xs, Space.sm),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: scheme.outlineVariant.withValues(alpha: .35)),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: palette.primary.withValues(alpha: .12),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                alignment: Alignment.center,
-                child: Icon(AppIcons.dns_outlined, size: 20, color: palette.primary),
-              ),
-              const SizedBox(width: Space.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: PrivacyText(
-                            host.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                        ),
-                        if (host.pinned) ...[
-                          const SizedBox(width: 4),
-                          Icon(AppIcons.push_pin_rounded, size: 13, color: palette.primary),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    PrivacyText(
-                      host.target,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: mono(context, Theme.of(context).textTheme.bodySmall),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                tooltip: l.more,
-                icon: Icon(AppIcons.more_vert_rounded, size: 20, color: scheme.onSurfaceVariant),
-                onPressed: () => _openHostActions(host),
-              ),
-            ],
-          ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: scheme.outlineVariant.withValues(alpha: .35)),
         ),
+        child: content,
       ),
     );
   }
@@ -1227,15 +1361,10 @@ class _MobileAiryTabState extends ConsumerState<_MobileAiryTab> {
             listenable: linkClient,
             builder: (context, _) {
               if (linkClient.connected) {
-                return SegmentedButton<bool>(
-                  showSelectedIcon: false,
-                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                  segments: [
-                    ButtonSegment(value: true, label: Text(l.mobileAiryDesktop)),
-                    ButtonSegment(value: false, label: Text(l.mobileAiryThisPhone)),
-                  ],
-                  selected: {desktop},
-                  onSelectionChanged: (value) => setState(() => _desktop = value.first),
+                return AppSegmented<bool>(
+                  segments: {true: l.mobileAiryDesktop, false: l.mobileAiryThisPhone},
+                  selected: desktop,
+                  onChanged: (value) => setState(() => _desktop = value),
                 );
               }
               if (aiConfig.profile != null) return const SizedBox.shrink();
@@ -1265,10 +1394,14 @@ class _MobileAiryTabState extends ConsumerState<_MobileAiryTab> {
                             separatorBuilder: (_, _) => const SizedBox(width: Space.xs),
                             itemBuilder: (context, index) {
                               final op = quickOps[index];
-                              return ActionChip(
-                                avatar: Icon(op.icon, size: 15, color: palette.primary),
-                                label: Text(op.label),
-                                onPressed: () => _seedPrompt(ref, op.label),
+                              return Center(
+                                child: _MobilePillChip(
+                                  icon: op.icon,
+                                  iconColor: palette.primary,
+                                  label: Text(op.label),
+                                  raised: true,
+                                  onTap: () => _seedPrompt(ref, op.label),
+                                ),
                               );
                             },
                           ),
@@ -1400,6 +1533,11 @@ class _MobileMeTab extends ConsumerWidget {
               AppOption(UpdateRoute.mirror, l.updateRouteMirror),
             ], (v) => unawaited(writer.set(SettingKeys.updateRoute, v))),
           ],
+          const SizedBox(height: Space.sm),
+          _MobileStylePicker(
+            selected: settings.interfaceStyle,
+            onSelect: (style) => unawaited(writer.set(SettingKeys.interfaceStyle, style)),
+          ),
           const SizedBox(height: Space.sm),
           LayoutBuilder(
             builder: (context, constraints) {
@@ -1544,18 +1682,18 @@ class _MobileMeTab extends ConsumerWidget {
               ],
             ),
           ),
-          SwitchListTile.adaptive(
-            title: Text(l.mobileHaptics),
+          _MobileSwitchRow(
+            title: l.mobileHaptics,
             value: haptics,
             onChanged: (v) => unawaited(writer.set(SettingKeys.mobileHaptics, v)),
           ),
-          SwitchListTile.adaptive(
-            title: Text(l.mobileKeepScreenOn),
+          _MobileSwitchRow(
+            title: l.mobileKeepScreenOn,
             value: keepAwake,
             onChanged: (v) => unawaited(writer.set(SettingKeys.mobileKeepScreenOn, v)),
           ),
-          SwitchListTile.adaptive(
-            title: Text(l.completionPopupDraggable),
+          _MobileSwitchRow(
+            title: l.completionPopupDraggable,
             value: settings.get(SettingKeys.completionPopupDraggable),
             onChanged: (v) => unawaited(writer.set(SettingKeys.completionPopupDraggable, v)),
           ),
@@ -1584,8 +1722,8 @@ class _MobileMeTab extends ConsumerWidget {
               ],
             ),
           ),
-          SwitchListTile.adaptive(
-            title: Text(l.completionTranslation),
+          _MobileSwitchRow(
+            title: l.completionTranslation,
             value: settings.get(SettingKeys.completionTranslation),
             onChanged: (v) => unawaited(writer.set(SettingKeys.completionTranslation, v)),
           ),
@@ -1598,23 +1736,23 @@ class _MobileMeTab extends ConsumerWidget {
       children: [
         section(l.mobileSecuritySection),
         group([
-          SwitchListTile.adaptive(
+          _MobileSwitchRow(
             key: const ValueKey('mobile-privacy-mode-switch'),
-            title: Text(l.privacyMode),
-            subtitle: Text(l.privacyModeHint),
+            title: l.privacyMode,
+            subtitle: l.privacyModeHint,
             value: settings.privacyMode,
             onChanged: (v) => unawaited(writer.set(SettingKeys.privacyMode, v)),
           ),
-          SwitchListTile.adaptive(
-            title: Text(l.mobileKeepAlive),
+          _MobileSwitchRow(
+            title: l.mobileKeepAlive,
             value: keepAlive,
             onChanged: (v) async {
               if (v) await MobilePlatform.requestNotificationPermission();
               await writer.set(SettingKeys.mobileKeepAlive, v);
             },
           ),
-          SwitchListTile.adaptive(
-            title: Text(l.mobileBiometricLock),
+          _MobileSwitchRow(
+            title: l.mobileBiometricLock,
             value: biometricLock,
             onChanged: (v) async {
               if (v && isMobilePlatform) {
@@ -1765,6 +1903,19 @@ class _SettingsGroupCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = BrandPalette.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final tokens = StyleTokens.of(context);
+    if (tokens.layered) {
+      final radius = tokens.glass ? 20.0 : 16.0;
+      return RaisedSurface(
+        radius: radius,
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(radius - 1),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(padding: padding, child: child),
+        ),
+      );
+    }
     return Material(
       color: palette.surface.withValues(alpha: .88),
       clipBehavior: Clip.antiAlias,
@@ -1774,5 +1925,518 @@ class _SettingsGroupCard extends StatelessWidget {
       ),
       child: Padding(padding: padding, child: child),
     );
+  }
+}
+
+/// Live preview selector for all [InterfaceStyle] choices on mobile Me tab (docs/MOBILE.md §3.1).
+class _MobileStylePicker extends StatelessWidget {
+  const _MobileStylePicker({required this.selected, required this.onSelect});
+
+  final InterfaceStyle selected;
+  final ValueChanged<InterfaceStyle> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final tokens = StyleTokens.of(context);
+    final radius = tokens.glassRadius(Radii.card);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(l.interfaceStyle, style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant)),
+        const SizedBox(height: Space.xs),
+        Row(
+          children: [
+            for (final (i, style) in InterfaceStyle.values.indexed) ...[
+              if (i > 0) const SizedBox(width: Space.xs),
+              Expanded(
+                child: Semantics(
+                  label: style.label(l),
+                  button: true,
+                  selected: selected == style,
+                  inMutuallyExclusiveGroup: true,
+                  child: GestureDetector(
+                    key: ValueKey('mobile-style-${style.name}'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => onSelect(style),
+                    child: Builder(
+                      builder: (context) {
+                        final isSelected = selected == style;
+                        final inner = Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            StylePreview(style, height: 42),
+                            const SizedBox(height: Space.xs),
+                            Text(
+                              style.label(l),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: isSelected ? scheme.primary : scheme.onSurface,
+                                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        );
+                        final accentRing = BoxDecoration(
+                          borderRadius: BorderRadius.circular(radius),
+                          border: Border.all(
+                            color: isSelected ? scheme.primary : scheme.outlineVariant,
+                            width: isSelected ? 2 : 1,
+                          ),
+                        );
+                        if (tokens.layered) {
+                          return Container(
+                            foregroundDecoration: isSelected ? accentRing : null,
+                            child: RaisedSurface(
+                              radius: Radii.card,
+                              padding: const EdgeInsets.all(Space.xs),
+                              child: inner,
+                            ),
+                          );
+                        }
+                        return Container(
+                          padding: const EdgeInsets.all(Space.xs),
+                          decoration: BoxDecoration(
+                            color: scheme.surface,
+                            borderRadius: BorderRadius.circular(Radii.card),
+                          ),
+                          foregroundDecoration: accentRing,
+                          child: inner,
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Touch-sized switch row using [AppSwitch] so mobile settings match Clear, Cumulus and Dew styles.
+class _MobileSwitchRow extends StatelessWidget {
+  const _MobileSwitchRow({super.key, required this.title, this.subtitle, required this.value, required this.onChanged});
+
+  final String title;
+  final String? subtitle;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final enabled = onChanged != null;
+    return MergeSemantics(
+      child: InkWell(
+        onTap: enabled ? () => onChanged!(!value) : null,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: MobileSize.touchTarget),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: theme.textTheme.bodyMedium),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle!,
+                          style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: Space.md),
+                AppSwitch(value: value, onChanged: onChanged),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pill chip for mobile quick actions and group filters, adapting to Clear, Cumulus and Dew.
+class _MobilePillChip extends StatelessWidget {
+  const _MobilePillChip({
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.iconColor,
+    this.selected = false,
+    this.raised = false,
+  });
+
+  final Widget label;
+  final VoidCallback onTap;
+  final IconData? icon;
+  final Color? iconColor;
+  final bool selected, raised;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final tokens = StyleTokens.of(context);
+    final useRaised = tokens.layered && (selected || raised);
+    final content = InkWell(
+      borderRadius: BorderRadius.circular(Radii.pill),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[Icon(icon, size: 15, color: iconColor ?? scheme.primary), const SizedBox(width: 6)],
+            DefaultTextStyle.merge(
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: selected ? scheme.primary : scheme.onSurface,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              ),
+              child: label,
+            ),
+          ],
+        ),
+      ),
+    );
+    if (useRaised) {
+      return RaisedSurface(
+        radius: Radii.pill,
+        ring: selected && !tokens.glass ? List.filled(2, scheme.primary.withValues(alpha: .35)) : null,
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(Radii.pill),
+          clipBehavior: Clip.antiAlias,
+          child: content,
+        ),
+      );
+    }
+    return Material(
+      color: tokens.layered
+          ? Colors.transparent
+          : selected
+          ? scheme.primary.withValues(alpha: .14)
+          : scheme.surface,
+      shape: StadiumBorder(
+        side: BorderSide(
+          color: tokens.layered
+              ? scheme.onSurface.withValues(alpha: .1)
+              : selected
+              ? scheme.primary.withValues(alpha: .35)
+              : scheme.outlineVariant,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: content,
+    );
+  }
+}
+
+typedef _NavEntry = ({_MobileNavTab tab, IconData icon, IconData selectedIcon, String label, bool badge, int count});
+
+List<_NavEntry> _navEntries(AppLocalizations l, {required bool airyAlert, required bool linkConnected, required int approvals}) =>
+    [
+      (
+        tab: _MobileNavTab.hosts,
+        icon: AppIcons.dns_outlined,
+        selectedIcon: AppIcons.dns,
+        label: l.hosts,
+        badge: false,
+        count: 0,
+      ),
+      (
+        tab: _MobileNavTab.airy,
+        icon: AppIcons.auto_awesome_outlined,
+        selectedIcon: AppIcons.auto_awesome_rounded,
+        label: l.mobileTabAiry,
+        badge: airyAlert,
+        count: 0,
+      ),
+      (
+        tab: _MobileNavTab.link,
+        icon: AppIcons.phonelink_outlined,
+        selectedIcon: AppIcons.phonelink,
+        label: l.linkTab,
+        badge: approvals > 0 || linkConnected,
+        count: approvals,
+      ),
+      (
+        tab: _MobileNavTab.me,
+        icon: AppIcons.person_outline_rounded,
+        selectedIcon: AppIcons.person_rounded,
+        label: l.mobileTabMe,
+        badge: false,
+        count: 0,
+      ),
+    ];
+
+/// Styled bottom navigation bar for Cumulus (raised dock) and Dew (floating frosted Liquid Glass dock).
+class _MobileLayeredNavBar extends StatelessWidget {
+  const _MobileLayeredNavBar({
+    super.key,
+    required this.selected,
+    required this.airyAlert,
+    required this.linkConnected,
+    required this.approvals,
+    required this.onSelect,
+  });
+
+  final _MobileNavTab selected;
+  final bool airyAlert, linkConnected;
+  final int approvals;
+  final ValueChanged<_MobileNavTab> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final palette = BrandPalette.of(context);
+    final tokens = StyleTokens.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final entries = _navEntries(l, airyAlert: airyAlert, linkConnected: linkConnected, approvals: approvals);
+
+    final row = SizedBox(
+      height: tokens.glass ? 58 : 64,
+      child: Row(
+        children: [
+          for (final entry in entries)
+            Expanded(
+              child: Builder(
+                builder: (context) {
+                  final active = selected == entry.tab;
+                  final glyph = Badge(
+                    isLabelVisible: entry.badge,
+                    backgroundColor: entry.count > 0 ? scheme.error : palette.primary,
+                    label: entry.count > 0 ? Text('${entry.count}') : null,
+                    child: Icon(
+                      active ? entry.selectedIcon : entry.icon,
+                      size: 21,
+                      color: active ? palette.primary : scheme.onSurfaceVariant,
+                    ),
+                  );
+                  final item = Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 4),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        glyph,
+                        const SizedBox(height: 2),
+                        Text(
+                          entry.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: active ? palette.primary : scheme.onSurfaceVariant,
+                            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                  return Semantics(
+                    selected: active,
+                    button: true,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 3, vertical: tokens.glass ? 3 : 6),
+                      child: active
+                          ? RaisedSurface(
+                              radius: Radii.pill,
+                              shadows: tokens.glass ? const [] : null,
+                              fill: List.filled(
+                                2,
+                                tokens.glass
+                                    ? palette.primary.withValues(alpha: dark ? .22 : .13)
+                                    : Color.alphaBlend(
+                                        palette.primary.withValues(alpha: dark ? .18 : .1),
+                                        tokens.raisedFill.first,
+                                      ),
+                              ),
+                              ring: List.filled(2, palette.primary.withValues(alpha: dark ? .45 : .32)),
+                              child: Material(
+                                type: MaterialType.transparency,
+                                borderRadius: BorderRadius.circular(Radii.pill),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(onTap: () => onSelect(entry.tab), child: item),
+                              ),
+                            )
+                          : Material(
+                              type: MaterialType.transparency,
+                              borderRadius: BorderRadius.circular(Radii.pill),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(onTap: () => onSelect(entry.tab), child: item),
+                            ),
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+
+    if (tokens.glass) {
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Space.md, 0, Space.md, Space.sm),
+          child: PopupSurface(
+            radius: Radii.panel,
+            padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 2),
+            child: row,
+          ),
+        ),
+      );
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.raisedFill.first,
+        border: Border(top: BorderSide(color: tokens.raisedRing.first)),
+        boxShadow: [BoxShadow(color: tokens.shadowNear, blurRadius: 8, offset: const Offset(0, -2))],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+          child: row,
+        ),
+      ),
+    );
+  }
+}
+
+/// Styled navigation rail for wide mobile / landscape screens in Cumulus and Dew.
+class _MobileLayeredNavRail extends StatelessWidget {
+  const _MobileLayeredNavRail({
+    super.key,
+    required this.selected,
+    required this.airyAlert,
+    required this.linkConnected,
+    required this.approvals,
+    required this.onSelect,
+  });
+
+  final _MobileNavTab selected;
+  final bool airyAlert, linkConnected;
+  final int approvals;
+  final ValueChanged<_MobileNavTab> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final palette = BrandPalette.of(context);
+    final tokens = StyleTokens.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final entries = _navEntries(l, airyAlert: airyAlert, linkConnected: linkConnected, approvals: approvals);
+    final content = SafeArea(
+      right: false,
+      child: SizedBox(
+        width: 76,
+        child: Column(
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: Space.md, bottom: Space.md),
+              child: BrandMark(size: 32),
+            ),
+            for (final entry in entries)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+                child: Builder(
+                  builder: (context) {
+                    final active = selected == entry.tab;
+                    final radius = tokens.glass ? 16.0 : Radii.card;
+                    final glyph = Badge(
+                      isLabelVisible: entry.badge,
+                      backgroundColor: entry.count > 0 ? scheme.error : palette.primary,
+                      label: entry.count > 0 ? Text('${entry.count}') : null,
+                      child: Icon(
+                        active ? entry.selectedIcon : entry.icon,
+                        size: 21,
+                        color: active ? palette.primary : scheme.onSurfaceVariant,
+                      ),
+                    );
+                    final child = Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.sm),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          glyph,
+                          const SizedBox(height: 3),
+                          Text(
+                            entry.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: active ? palette.primary : scheme.onSurfaceVariant,
+                              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                    return Semantics(
+                      selected: active,
+                      button: true,
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: active
+                            ? RaisedSurface(
+                                radius: radius,
+                                fill: List.filled(
+                                  2,
+                                  tokens.glass
+                                      ? palette.primary.withValues(alpha: dark ? .22 : .13)
+                                      : Color.alphaBlend(
+                                          palette.primary.withValues(alpha: dark ? .18 : .1),
+                                          tokens.raisedFill.first,
+                                        ),
+                                ),
+                                ring: List.filled(2, palette.primary.withValues(alpha: dark ? .45 : .32)),
+                                child: Material(
+                                  type: MaterialType.transparency,
+                                  borderRadius: BorderRadius.circular(radius),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(onTap: () => onSelect(entry.tab), child: child),
+                                ),
+                              )
+                            : Material(
+                                type: MaterialType.transparency,
+                                borderRadius: BorderRadius.circular(radius),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(onTap: () => onSelect(entry.tab), child: child),
+                              ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (tokens.glass) {
+      return ClipRect(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: ColoredBox(color: tokens.popupFill.first, child: content),
+        ),
+      );
+    }
+    return ColoredBox(color: tokens.raisedFill.first, child: content);
   }
 }

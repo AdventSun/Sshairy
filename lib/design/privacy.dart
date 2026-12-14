@@ -59,38 +59,8 @@ class PrivacyEyeButton extends StatelessWidget {
   }
 }
 
-TextStyle _blurredTextStyle(TextStyle base, Color color, double sigma) {
-  final paint = Paint()..color = color;
-  if (sigma > 0.05) {
-    paint.maskFilter = MaskFilter.blur(BlurStyle.normal, sigma);
-  }
-  return TextStyle(
-    inherit: base.inherit,
-    foreground: paint,
-    backgroundColor: base.backgroundColor,
-    fontSize: base.fontSize,
-    fontWeight: base.fontWeight,
-    fontStyle: base.fontStyle,
-    letterSpacing: base.letterSpacing,
-    wordSpacing: base.wordSpacing,
-    textBaseline: base.textBaseline,
-    height: base.height,
-    leadingDistribution: base.leadingDistribution,
-    locale: base.locale,
-    shadows: base.shadows,
-    fontFeatures: base.fontFeatures,
-    fontVariations: base.fontVariations,
-    decoration: base.decoration,
-    decorationColor: base.decorationColor,
-    decorationStyle: base.decorationStyle,
-    decorationThickness: base.decorationThickness,
-    fontFamily: base.fontFamily,
-    fontFamilyFallback: base.fontFamilyFallback,
-  );
-}
-
-/// Paints a soft, borderless, unrounded Gaussian-blurred mosaic haze over [rect] so masked spans
-/// dissolve organically into the background with no hard box edge or rounded pill border.
+/// Paints a soft, borderless, unrounded feathered mosaic haze over [rect] so masked spans
+/// dissolve organically into the background without per-cell GPU blur passes.
 void _paintFeatheredMosaic(
   Canvas canvas,
   Rect rect, {
@@ -107,63 +77,93 @@ void _paintFeatheredMosaic(
   final band = Rect.fromLTRB(rect.left, rect.top + vInset, rect.right, rect.bottom - vInset);
   if (band.height < 1 || band.width < 1) return;
 
-  // 1. Soft feathered Gaussian-blurred atmospheric veil with faded horizontal edges (no border, no radius).
-  final edgeFrac = (math.min(6.0, band.width * 0.25) / band.width).clamp(0.05, 0.35);
-  final veilAlpha = (dark ? 0.28 : 0.22) * progress;
-  final veilPaint = Paint()
+  // 1. Borderless feathered atmospheric veil (nested horizontal-fade bands; zero MaskFilter.blur).
+  final outer = band.inflate(2.2);
+  final outerEdge = (math.min(8.0, outer.width * 0.3) / outer.width).clamp(0.06, 0.38);
+  final innerEdge = (math.min(6.0, band.width * 0.25) / band.width).clamp(0.05, 0.35);
+  final veilAlpha = (dark ? 0.30 : 0.24) * progress;
+
+  final outerVeil = Paint()
     ..shader = LinearGradient(
       colors: [
-        veilColor.withValues(alpha: veilAlpha * 0.18),
-        veilColor.withValues(alpha: veilAlpha),
-        veilColor.withValues(alpha: veilAlpha),
-        veilColor.withValues(alpha: veilAlpha * 0.18),
+        veilColor.withValues(alpha: 0.0),
+        veilColor.withValues(alpha: veilAlpha * 0.42),
+        veilColor.withValues(alpha: veilAlpha * 0.42),
+        veilColor.withValues(alpha: 0.0),
       ],
-      stops: [0.0, edgeFrac, 1.0 - edgeFrac, 1.0],
-    ).createShader(band)
-    ..maskFilter = MaskFilter.blur(BlurStyle.normal, 4.0 * progress);
-  canvas.drawRect(band, veilPaint);
+      stops: [0.0, outerEdge, 1.0 - outerEdge, 1.0],
+    ).createShader(outer);
+  canvas.drawRect(outer, outerVeil);
 
-  // 2. Softly blurred micro-mosaic cells that feather smoothly toward the outer edges.
-  const cell = 3.6;
-  final cols = (band.width / cell).ceil();
-  final rows = (band.height / cell).ceil();
-  final fadeSpan = math.min(6.0, band.width * 0.28);
-  final cellPaint = Paint()
-    ..style = PaintingStyle.fill
-    ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2.3 * progress);
+  final innerVeil = Paint()
+    ..shader = LinearGradient(
+      colors: [
+        veilColor.withValues(alpha: 0.0),
+        veilColor.withValues(alpha: veilAlpha * 0.85),
+        veilColor.withValues(alpha: veilAlpha * 0.85),
+        veilColor.withValues(alpha: 0.0),
+      ],
+      stops: [0.0, innerEdge, 1.0 - innerEdge, 1.0],
+    ).createShader(band);
+  canvas.drawRect(band, innerVeil);
+
+  // 2. Soft dappled mosaic bands drawn as multi-stop gradients (O(1) draw calls, no per-cell blur).
+  final rows = band.height >= 9.0 ? 3 : 2;
+  final rowHeight = band.height / rows;
+  final stopsCount = (band.width / 10.0).round().clamp(5, 18);
+  final stripPaint = Paint()..style = PaintingStyle.fill;
 
   for (var row = 0; row < rows; row++) {
-    final top = band.top + row * cell;
-    final bottom = math.min(top + cell, band.bottom);
-    final vCenter = (top + bottom) * 0.5 - band.top;
-    final vDist = math.min(vCenter, band.height - vCenter);
-    final vFade = band.height <= 4 ? 1.0 : (vDist / (band.height * 0.35)).clamp(0.45, 1.0);
-    for (var col = 0; col < cols; col++) {
-      final left = band.left + col * cell;
-      final right = math.min(left + cell, band.right);
-      final hCenter = (left + right) * 0.5 - band.left;
-      final hDist = math.min(hCenter, band.width - hCenter);
-      final hFade = fadeSpan <= 0 ? 1.0 : (hDist / fadeSpan).clamp(0.22, 1.0);
-      final hash = ((col * 73 + row * 37 + seed) ^ (col * 13)) & 0xF;
+    final top = band.top + row * rowHeight - (row > 0 ? 0.6 : 0.0);
+    final bottom = band.top + (row + 1) * rowHeight + (row < rows - 1 ? 0.6 : 0.0);
+    final strip = Rect.fromLTRB(band.left, top, band.right, bottom);
+    final vFade = rows == 3 && row == 1 ? 1.0 : 0.58;
+
+    final colors = <Color>[baseColor.withValues(alpha: 0.0)];
+    final stops = <double>[0.0];
+    for (var i = 1; i < stopsCount - 1; i++) {
+      final t = i / (stopsCount - 1);
+      final edgeDist = math.min(t, 1.0 - t);
+      final hFade = (edgeDist / 0.18).clamp(0.28, 1.0);
+      final hash = ((i * 73 + row * 41 + seed) ^ (i * 17 + row * 7)) & 0xF;
       final useAccent = hash == 3 || hash == 11;
       final level = switch (hash & 0x3) {
         0 => dark ? 0.06 : 0.045,
-        1 => dark ? 0.12 : 0.09,
-        2 => dark ? 0.18 : 0.135,
-        _ => dark ? 0.22 : 0.17,
+        1 => dark ? 0.13 : 0.095,
+        2 => dark ? 0.20 : 0.145,
+        _ => dark ? 0.26 : 0.19,
       };
-      cellPaint.color = (useAccent ? accentColor : baseColor).withValues(alpha: level * progress * hFade * vFade);
-      canvas.drawRect(Rect.fromLTRB(left, top, right, bottom), cellPaint);
+      colors.add((useAccent ? accentColor : baseColor).withValues(alpha: level * progress * hFade * vFade));
+      stops.add(t);
     }
+    colors.add(baseColor.withValues(alpha: 0.0));
+    stops.add(1.0);
+
+    stripPaint.shader = LinearGradient(colors: colors, stops: stops).createShader(strip);
+    canvas.drawRect(strip, stripPaint);
   }
 }
 
 typedef _MaskedRange = ({int start, int end, int seed});
+typedef _MosaicBox = ({Rect rect, int seed});
 
-/// Paints the feathered Gaussian-blurred mosaic directly over the laid-out boxes of masked `TextSpan`
-/// ranges, preserving native wrapping and ellipsis without atomic `WidgetSpan` boxes.
+/// Caches laid-out masked span rectangles across animation frames and repaints so toggling or
+/// scrolling never re-runs [TextPainter.layout] when the text and bounds are unchanged.
+class _MosaicBoxCache {
+  Object? key;
+  List<_MosaicBox> boxes = const [];
+
+  void clear() {
+    key = null;
+    boxes = const [];
+  }
+}
+
+/// Paints the feathered mosaic directly over the laid-out boxes of masked `TextSpan` ranges,
+/// preserving native wrapping and ellipsis without atomic `WidgetSpan` boxes.
 class _PrivacyTextMosaicPainter extends CustomPainter {
-  const _PrivacyTextMosaicPainter({
+  _PrivacyTextMosaicPainter({
+    required this.layoutKey,
     required this.layoutSpan,
     required this.ranges,
     required this.textDirection,
@@ -176,8 +176,10 @@ class _PrivacyTextMosaicPainter extends CustomPainter {
     required this.accentColor,
     required this.dark,
     required this.progress,
-  });
+    required this.cache,
+  }) : super(repaint: progress);
 
+  final Object layoutKey;
   final TextSpan layoutSpan;
   final List<_MaskedRange> ranges;
   final TextDirection textDirection;
@@ -189,11 +191,14 @@ class _PrivacyTextMosaicPainter extends CustomPainter {
   final Color baseColor;
   final Color accentColor;
   final bool dark;
-  final double progress;
+  final Animation<double> progress;
+  final _MosaicBoxCache cache;
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (progress <= 0.01 || ranges.isEmpty || size.isEmpty) return;
+  List<_MosaicBox> _resolveBoxes(Size size) {
+    final nextKey = (size, layoutKey, textDirection, textAlign, textScaler, maxLines, ellipsis);
+    if (cache.key == nextKey) return cache.boxes;
+
+    final resolved = <_MosaicBox>[];
     final tp = TextPainter(
       text: layoutSpan,
       textDirection: textDirection,
@@ -211,27 +216,39 @@ class _PrivacyTextMosaicPainter extends CustomPainter {
           final top = box.top.clamp(0.0, size.height);
           final bottom = box.bottom.clamp(0.0, size.height);
           if (right - left < 1 || bottom - top < 1) continue;
-          _paintFeatheredMosaic(
-            canvas,
-            Rect.fromLTRB(left, top, right, bottom),
-            veilColor: veilColor,
-            baseColor: baseColor,
-            accentColor: accentColor,
-            dark: dark,
-            progress: progress,
-            seed: range.seed,
-          );
+          resolved.add((rect: Rect.fromLTRB(left, top, right, bottom), seed: range.seed));
         }
       }
     } finally {
       tp.dispose();
+    }
+    cache.key = nextKey;
+    cache.boxes = resolved;
+    return resolved;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = progress.value;
+    if (t <= 0.01 || ranges.isEmpty || size.isEmpty) return;
+    for (final box in _resolveBoxes(size)) {
+      _paintFeatheredMosaic(
+        canvas,
+        box.rect,
+        veilColor: veilColor,
+        baseColor: baseColor,
+        accentColor: accentColor,
+        dark: dark,
+        progress: t,
+        seed: box.seed,
+      );
     }
   }
 
   @override
   bool shouldRepaint(_PrivacyTextMosaicPainter old) =>
       old.progress != progress ||
-      old.layoutSpan != layoutSpan ||
+      old.layoutKey != layoutKey ||
       old.textDirection != textDirection ||
       old.textAlign != textAlign ||
       old.textScaler != textScaler ||
@@ -319,53 +336,104 @@ class PrivacyText extends StatefulWidget {
 }
 
 class _PrivacyTextState extends State<PrivacyText> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(vsync: this);
+  AnimationController? _controller;
+  final _boxCache = _MosaicBoxCache();
+  late List<PrivacySegment> _segments;
+  late bool _hasSensitive;
+  late String _maskedFullText;
   bool _initialized = false;
   bool _targetMasked = false;
+  bool _showStars = false;
+  bool _showOverlay = false;
+  bool _syncing = false;
 
-  bool _resolveMasked(BuildContext context) => widget.masked ?? PrivacyScope.of(context);
-
-  void _syncAnimation(BuildContext context) {
-    final next = _resolveMasked(context);
-    if (!_initialized) {
-      _initialized = true;
-      _targetMasked = next;
-      _controller.value = next ? 1.0 : 0.0;
-      return;
-    }
-    if (next == _targetMasked) return;
-    _targetMasked = next;
-    final duration = Motion.of(context, Motion.normal);
-    if (duration == Duration.zero) {
-      _controller.value = next ? 1.0 : 0.0;
+  void _updateSegments() {
+    _segments = splitPrivacySegments(widget.text, maskAll: widget.maskAll);
+    _hasSensitive = _segments.any((s) => s.isMasked);
+    if (!_hasSensitive) {
+      _maskedFullText = widget.text;
     } else {
-      _controller.animateTo(next ? 1.0 : 0.0, duration: duration, curve: next ? Motion.enter : Motion.exit);
+      final buffer = StringBuffer();
+      for (final segment in _segments) {
+        buffer.write(segment.displayMasked);
+      }
+      _maskedFullText = buffer.toString();
     }
+    _boxCache.clear();
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncAnimation(context);
+  void initState() {
+    super.initState();
+    _updateSegments();
+  }
+
+  void _onTick() {
+    if (_syncing || !mounted) return;
+    final value = _controller?.value ?? 0.0;
+    final nextStars = _targetMasked || value > 0.45;
+    final nextOverlay = _targetMasked || value > 0.0;
+    if (nextStars != _showStars || nextOverlay != _showOverlay) {
+      setState(() {
+        _showStars = nextStars;
+        _showOverlay = nextOverlay;
+      });
+    }
+  }
+
+  void _syncAnimation(BuildContext context) {
+    final next = widget.masked ?? PrivacyScope.of(context);
+    final controller = _controller ??= AnimationController(vsync: this)..addListener(_onTick);
+    _syncing = true;
+    try {
+      if (!_initialized) {
+        _initialized = true;
+        _targetMasked = next;
+        _showStars = next;
+        _showOverlay = next;
+        controller.value = next ? 1.0 : 0.0;
+        return;
+      }
+      if (next == _targetMasked) return;
+      _targetMasked = next;
+      final duration = Motion.of(context, Motion.normal);
+      if (duration == Duration.zero) {
+        _showStars = next;
+        _showOverlay = next;
+        controller.value = next ? 1.0 : 0.0;
+      } else {
+        _showStars = next || controller.value > 0.45;
+        _showOverlay = next || controller.value > 0.0;
+        controller.animateTo(next ? 1.0 : 0.0, duration: duration, curve: next ? Motion.enter : Motion.exit);
+      }
+    } finally {
+      _syncing = false;
+    }
   }
 
   @override
   void didUpdateWidget(PrivacyText oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.masked != widget.masked) _syncAnimation(context);
+    if (oldWidget.text != widget.text || oldWidget.maskAll != widget.maskAll) {
+      _updateSegments();
+      if (!_hasSensitive) {
+        _controller?.stop();
+        _initialized = false;
+        _targetMasked = false;
+        _showStars = false;
+        _showOverlay = false;
+      }
+    }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final segments = splitPrivacySegments(widget.text, maskAll: widget.maskAll);
-    final hasSensitive = segments.any((s) => s.isMasked);
-
     Widget plain() => widget.selectable
         ? SelectableText(widget.text, style: widget.style, maxLines: widget.maxLines, textAlign: widget.textAlign)
         : Text(
@@ -376,79 +444,73 @@ class _PrivacyTextState extends State<PrivacyText> with SingleTickerProviderStat
             textAlign: widget.textAlign,
           );
 
-    if (!hasSensitive) return plain();
+    if (!_hasSensitive) return plain();
 
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final progress = _controller.value;
-        if (!_targetMasked && progress == 0.0) return plain();
+    _syncAnimation(context);
+    if (!_showOverlay) return plain();
 
-        final theme = Theme.of(context);
-        final scheme = theme.colorScheme;
-        final dark = theme.brightness == Brightness.dark;
-        final resolvedStyle = DefaultTextStyle.of(context).style.merge(widget.style);
-        final baseColor = resolvedStyle.color ?? scheme.onSurface;
-        final maskedTextColor = Color.lerp(
-          baseColor,
-          scheme.onSurfaceVariant,
-          0.55 * progress,
-        )!.withValues(alpha: (baseColor.a * (1.0 - 0.35 * progress)).clamp(0.0, 1.0));
-        final maskedSpanStyle = progress > 0.05
-            ? _blurredTextStyle(resolvedStyle, maskedTextColor, 3.2 * progress)
-            : resolvedStyle;
-        final showStars = _targetMasked || progress > 0.45;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final resolvedStyle = DefaultTextStyle.of(context).style.merge(widget.style);
+    final baseColor = resolvedStyle.color ?? scheme.onSurface;
+    final maskedTextColor = Color.lerp(
+      baseColor,
+      scheme.onSurfaceVariant,
+      0.55,
+    )!.withValues(alpha: (baseColor.a * 0.48).clamp(0.0, 1.0));
+    final maskedSpanStyle = _showStars ? resolvedStyle.copyWith(color: maskedTextColor) : resolvedStyle;
 
-        final displayChildren = <TextSpan>[];
-        final layoutChildren = <TextSpan>[];
-        final ranges = <_MaskedRange>[];
-        var offset = 0;
+    final displayChildren = <TextSpan>[];
+    final layoutChildren = <TextSpan>[];
+    final ranges = <_MaskedRange>[];
+    var offset = 0;
 
-        for (final segment in segments) {
-          if (!segment.isMasked) {
-            displayChildren.add(TextSpan(text: segment.text, style: resolvedStyle));
-            layoutChildren.add(TextSpan(text: segment.text, style: resolvedStyle));
-            offset += segment.text.length;
-          } else {
-            final shown = showStars ? segment.displayMasked : segment.text;
-            displayChildren.add(TextSpan(text: shown, style: maskedSpanStyle));
-            layoutChildren.add(TextSpan(text: shown, style: resolvedStyle));
-            ranges.add((start: offset, end: offset + shown.length, seed: segment.text.length * 19 + offset * 7));
-            offset += shown.length;
-          }
-        }
+    for (final segment in _segments) {
+      if (!segment.isMasked) {
+        displayChildren.add(TextSpan(text: segment.text, style: resolvedStyle));
+        layoutChildren.add(TextSpan(text: segment.text, style: resolvedStyle));
+        offset += segment.text.length;
+      } else {
+        final shown = _showStars ? segment.displayMasked : segment.text;
+        displayChildren.add(TextSpan(text: shown, style: maskedSpanStyle));
+        layoutChildren.add(TextSpan(text: shown, style: resolvedStyle));
+        ranges.add((start: offset, end: offset + shown.length, seed: segment.text.length * 19 + offset * 7));
+        offset += shown.length;
+      }
+    }
 
-        final overflow = widget.overflow ?? TextOverflow.clip;
-        final textAlign = widget.textAlign ?? TextAlign.start;
-        final semanticText = _targetMasked ? maskSensitiveText(widget.text, maskAll: widget.maskAll) : widget.text;
+    final overflow = widget.overflow ?? TextOverflow.clip;
+    final textAlign = widget.textAlign ?? TextAlign.start;
+    final semanticText = _targetMasked ? _maskedFullText : widget.text;
 
-        return Semantics(
-          label: semanticText,
-          excludeSemantics: true,
-          child: CustomPaint(
-            foregroundPainter: _PrivacyTextMosaicPainter(
-              layoutSpan: TextSpan(children: layoutChildren),
-              ranges: ranges,
-              textDirection: Directionality.of(context),
-              textAlign: textAlign,
-              textScaler: MediaQuery.textScalerOf(context),
-              maxLines: widget.maxLines,
-              ellipsis: overflow == TextOverflow.ellipsis ? '\u2026' : null,
-              veilColor: scheme.surfaceContainerHighest,
-              baseColor: scheme.onSurface,
-              accentColor: scheme.primary,
-              dark: dark,
-              progress: progress,
-            ),
-            child: Text.rich(
-              TextSpan(children: displayChildren),
-              maxLines: widget.maxLines,
-              overflow: overflow,
-              textAlign: textAlign,
-            ),
-          ),
-        );
-      },
+    return Semantics(
+      label: semanticText,
+      excludeSemantics: true,
+      child: CustomPaint(
+        foregroundPainter: _PrivacyTextMosaicPainter(
+          layoutKey: (widget.text, widget.maskAll, _showStars, resolvedStyle),
+          layoutSpan: TextSpan(children: layoutChildren),
+          ranges: ranges,
+          textDirection: Directionality.of(context),
+          textAlign: textAlign,
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: widget.maxLines,
+          ellipsis: overflow == TextOverflow.ellipsis ? '\u2026' : null,
+          veilColor: scheme.surfaceContainerHighest,
+          baseColor: scheme.onSurface,
+          accentColor: scheme.primary,
+          dark: dark,
+          progress: _controller!,
+          cache: _boxCache,
+        ),
+        child: Text.rich(
+          TextSpan(children: displayChildren),
+          maxLines: widget.maxLines,
+          overflow: overflow,
+          textAlign: textAlign,
+        ),
+      ),
     );
   }
 }
@@ -489,24 +551,24 @@ class PrivacyRevealText extends StatefulWidget {
 
 class _PrivacyRevealTextState extends State<PrivacyRevealText> {
   var _revealed = false;
+  late var _hasSensitive = _computeSensitive();
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!PrivacyScope.of(context) && _revealed) _revealed = false;
-  }
+  bool _computeSensitive() => widget.maskAll ? widget.text.isNotEmpty : containsSensitive(widget.text);
 
   @override
   void didUpdateWidget(PrivacyRevealText oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.text != widget.text && _revealed) _revealed = false;
+    if (oldWidget.text != widget.text || oldWidget.maskAll != widget.maskAll) {
+      _hasSensitive = _computeSensitive();
+      if (_revealed) _revealed = false;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final privacy = PrivacyScope.of(context);
-    final hasSensitive = widget.maskAll ? widget.text.isNotEmpty : containsSensitive(widget.text);
-    final canReveal = privacy && hasSensitive;
+    final privacy = _hasSensitive && PrivacyScope.of(context);
+    if (!privacy && _revealed) _revealed = false;
+    final canReveal = privacy && _hasSensitive;
     final textWidget = PrivacyText(
       widget.text,
       style: widget.style,

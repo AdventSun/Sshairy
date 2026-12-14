@@ -4,14 +4,22 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshairy/app/composition.dart';
+import 'package:sshairy/design/controls.dart';
 import 'package:sshairy/design/dialog.dart';
 import 'package:sshairy/design/popup.dart';
 import 'package:sshairy/design/style_preview.dart';
 import 'package:sshairy/design/theme.dart';
+import 'package:sshairy/features/credentials/api.dart';
+import 'package:sshairy/features/hosts/api.dart';
+import 'package:sshairy/features/link/api.dart';
 import 'package:sshairy/features/settings/api.dart';
 import 'package:sshairy/features/settings/application/style_intro.dart';
 import 'package:sshairy/features/settings/presentation/style_intro.dart';
+import 'package:sshairy/features/workspace/api.dart';
 import 'package:sshairy/foundation/data_dir.dart';
+import 'package:sshairy/foundation/ids.dart';
+import 'package:sshairy/foundation/secret.dart';
 import 'package:sshairy/l10n/app_localizations.dart';
 
 class _MemoryIntroStore implements StyleIntroStore {
@@ -22,6 +30,26 @@ class _MemoryIntroStore implements StyleIntroStore {
 
   @override
   Future<void> markShown() async => shown = true;
+}
+
+class _MemoryLinkCredentials implements LinkCredentials {
+  Secret? _seed;
+
+  @override
+  Future<Secret?> readIdentity() async => _seed;
+
+  @override
+  Future<void> saveIdentity(Secret seed) async => _seed = seed;
+
+  @override
+  Future<void> clearIdentity() async => _seed = null;
+}
+
+class _QuietLinkClient extends LinkClientController {
+  _QuietLinkClient({required super.credentials, required super.store, required super.bridge});
+
+  @override
+  Future<void> discoverLan() async {}
 }
 
 /// Interface styles (docs/UI.md §2, §5): the setting, icon swap, layered/glass tokens and the one-time 3-style intro.
@@ -418,5 +446,136 @@ void main() {
       expect(picked, [InterfaceStyle.cumulus, InterfaceStyle.dew, InterfaceStyle.clear]);
       expect(done, 1);
     });
+  });
+
+  group('mobile', () {
+    testWidgets('showAppBottomSheet applies frosted BackdropFilter only in Dew', (tester) async {
+      for (final style in InterfaceStyle.values) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(Brightness.light, Accent.blue, AppFonts.uiSize, null, null, style),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => showAppBottomSheet<void>(
+                    context: context,
+                    builder: (_) => const SizedBox(height: 120, child: Center(child: Text('Sheet body'))),
+                  ),
+                  child: const Text('Open sheet'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open sheet'));
+        await tester.pumpAndSettle();
+        expect(find.text('Sheet body'), findsOneWidget);
+        expect(find.byType(BackdropFilter), style == InterfaceStyle.dew ? findsOneWidget : findsNothing);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+      }
+    });
+
+    testWidgets('mobile Me tab switches Clear, Cumulus and Dew live and styles mobile surfaces', (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final dir = Directory.systemTemp.createTempSync('sshairy-mobile-style-');
+      final container = ProviderContainer(
+        overrides: [
+          ...appOverrides(),
+          dataDirProvider.overrideWithValue(dir.path),
+          linkCredentialsProvider.overrideWithValue(_MemoryLinkCredentials()),
+          linkClientControllerProvider.overrideWith((ref) {
+            final client = _QuietLinkClient(
+              credentials: ref.read(linkCredentialsProvider),
+              store: LinkPeerStore(ref.read(dataDirProvider)),
+              bridge: ref.read(linkMobileBridgeProvider),
+            );
+            ref.onDispose(client.dispose);
+            return client;
+          }),
+        ],
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        container.dispose();
+        dir.deleteSync(recursive: true);
+      });
+      await tester.runAsync(
+        () => container.read(hostsProvider.notifier).save(const Host(id: HostId('web-1'), label: 'Web 1', address: '10.0.0.1', username: 'ops')),
+      );
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: Consumer(
+            builder: (context, ref, _) {
+              final settings = ref.watch(settingsProvider);
+              AppIcons.style = settings.interfaceStyle;
+              return MaterialApp(
+                locale: const Locale('zh'),
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                theme: buildTheme(Brightness.light, settings.accent, AppFonts.uiSize, null, null, settings.interfaceStyle),
+                home: const MobileWorkspace(),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Me tab and verify all 3 styles are available.
+      final navBar = find.byKey(const ValueKey('mobile-bottom-nav'));
+      await tester.tap(find.descendant(of: navBar, matching: find.text('我的')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('mobile-style-clear')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mobile-style-cumulus')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mobile-style-dew')), findsOneWidget);
+      expect(find.byType(Switch), findsNothing);
+      expect(find.byType(AppSwitch), findsWidgets);
+
+      Future<void> waitSaved() async {
+        var done = false;
+        container.read(settingsProvider.notifier).saved.then((_) => done = true);
+        for (var i = 0; i < 100 && !done; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+          await tester.pump();
+        }
+        expect(done, isTrue);
+      }
+
+      // Switch to Cumulus -> raised bottom nav, raised settings cards, raised host card + sunken search bar.
+      await tester.tap(find.byKey(const ValueKey('mobile-style-cumulus')));
+      await waitSaved();
+      await tester.pumpAndSettle();
+      expect(container.read(settingsProvider).interfaceStyle, InterfaceStyle.cumulus);
+      expect(find.descendant(of: navBar, matching: find.byType(RaisedSurface)), findsWidgets);
+
+      await tester.tap(find.descendant(of: navBar, matching: find.text('主机')));
+      await tester.pumpAndSettle();
+      final hostsTab = find.byKey(const ValueKey('mobile-hosts-tab'));
+      expect(find.descendant(of: hostsTab, matching: find.byType(SunkenSurface)), findsOneWidget);
+      expect(find.descendant(of: hostsTab, matching: find.byType(RaisedSurface)), findsWidgets);
+
+      // Switch to Dew -> frosted glass bottom nav (PopupSurface) and glass Link cards.
+      await tester.tap(find.descendant(of: navBar, matching: find.text('我的')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('mobile-style-dew')));
+      await waitSaved();
+      await tester.pumpAndSettle();
+      expect(container.read(settingsProvider).interfaceStyle, InterfaceStyle.dew);
+      expect(find.descendant(of: navBar, matching: find.byType(PopupSurface)), findsOneWidget);
+
+      await tester.tap(find.descendant(of: navBar, matching: find.text('互联')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: find.byKey(const ValueKey('mobile-link-disconnected')), matching: find.byType(RaisedSurface)),
+        findsWidgets,
+      );
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   });
 }

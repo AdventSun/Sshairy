@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../design/format.dart';
+import '../../../design/popup.dart';
 import '../../../design/privacy.dart';
 import '../../../design/select.dart';
 import '../../../design/theme.dart';
@@ -440,10 +441,15 @@ class _MobileFilesPageState extends ConsumerState<MobileFilesPage> {
     ];
     final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
     final columns = landscape || ref.watch(settingsProvider.select((s) => s.get(SettingKeys.mobileFilesColumns)));
+    final tokens = StyleTokens.of(context);
     return Scaffold(
-      backgroundColor: palette.background,
+      backgroundColor: tokens.canvasOr(palette.background),
       appBar: AppBar(
-        backgroundColor: palette.surface,
+        backgroundColor: tokens.glass
+            ? Color.alphaBlend(tokens.popupFill.first, tokens.canvas)
+            : tokens.layered
+            ? tokens.raisedFill.first
+            : palette.surface,
         surfaceTintColor: Colors.transparent,
         toolbarHeight: 44,
         actions: [
@@ -501,8 +507,11 @@ class _MobileFilesPageState extends ConsumerState<MobileFilesPage> {
               appear: true,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 148),
-                child: Material(
-                  color: palette.surface,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: tokens.layered ? tokens.raisedFill.first : palette.surface,
+                    border: Border(top: BorderSide(color: tokens.layered ? tokens.raisedEdge : scheme.outlineVariant)),
+                  ),
                   child: ListView(
                     shrinkWrap: true,
                     padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.sm, 0),
@@ -587,6 +596,58 @@ class _MobileFilesPageState extends ConsumerState<MobileFilesPage> {
                       itemBuilder: (context, i) {
                         final (label, target) = crumbs[crumbs.length - 1 - i];
                         final last = i == 0;
+                        final tokens = StyleTokens.of(context);
+                        final textWidget = b.local
+                            ? PrivacyText(
+                                label,
+                                maskAll: true,
+                                style: mono(context, Theme.of(context).textTheme.labelMedium).copyWith(
+                                  color: last
+                                      ? (tokens.layered ? scheme.primary : scheme.onPrimaryContainer)
+                                      : scheme.onSurface,
+                                ),
+                              )
+                            : Text(
+                                label,
+                                style: mono(context, Theme.of(context).textTheme.labelMedium).copyWith(
+                                  color: last
+                                      ? (tokens.layered ? scheme.primary : scheme.onPrimaryContainer)
+                                      : scheme.onSurface,
+                                ),
+                              );
+                        if (tokens.layered) {
+                          final pillContent = InkWell(
+                            borderRadius: BorderRadius.circular(Radii.pill),
+                            onTap: last ? null : () => unawaited(b.go(target)),
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(horizontal: compact ? Space.sm : Space.md, vertical: 3),
+                              child: textWidget,
+                            ),
+                          );
+                          return Center(
+                            child: last
+                                ? RaisedSurface(
+                                    radius: Radii.pill,
+                                    shadows: const [],
+                                    ring: List.filled(2, scheme.primary.withValues(alpha: .35)),
+                                    child: Material(
+                                      type: MaterialType.transparency,
+                                      borderRadius: BorderRadius.circular(Radii.pill),
+                                      clipBehavior: Clip.antiAlias,
+                                      child: pillContent,
+                                    ),
+                                  )
+                                : SunkenSurface(
+                                    radius: Radii.pill,
+                                    child: Material(
+                                      type: MaterialType.transparency,
+                                      borderRadius: BorderRadius.circular(Radii.pill),
+                                      clipBehavior: Clip.antiAlias,
+                                      child: pillContent,
+                                    ),
+                                  ),
+                          );
+                        }
                         return Center(
                           child: ActionChip(
                             visualDensity: VisualDensity.compact,
@@ -594,22 +655,7 @@ class _MobileFilesPageState extends ConsumerState<MobileFilesPage> {
                             labelPadding: compact ? const EdgeInsets.symmetric(horizontal: Space.xs) : null,
                             backgroundColor: last ? scheme.primaryContainer : palette.raised,
                             side: BorderSide.none,
-                            label: b.local
-                                ? PrivacyText(
-                                    label,
-                                    maskAll: true,
-                                    style: mono(
-                                      context,
-                                      Theme.of(context).textTheme.labelMedium,
-                                    ).copyWith(color: last ? scheme.onPrimaryContainer : scheme.onSurface),
-                                  )
-                                : Text(
-                                    label,
-                                    style: mono(
-                                      context,
-                                      Theme.of(context).textTheme.labelMedium,
-                                    ).copyWith(color: last ? scheme.onPrimaryContainer : scheme.onSurface),
-                                  ),
+                            label: textWidget,
                             onPressed: last ? null : () => unawaited(b.go(target)),
                           ),
                         );
@@ -744,25 +790,41 @@ class _MobileFilesPageState extends ConsumerState<MobileFilesPage> {
       data: _Drag(b, e, b.pathOf(e)),
       onDragStarted: HapticFeedback.selectionClick,
       childWhenDragging: Opacity(opacity: .4, child: row),
-      feedback: Material(
-        color: palette.raised,
-        elevation: 6,
-        borderRadius: BorderRadius.circular(Radii.card),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(_iconFor(e), size: 18, color: tint),
-              const SizedBox(width: Space.sm),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 200),
-                child: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      feedback: StyleTokens.of(context).layered
+          ? PopupSurface(
+              radius: Radii.card,
+              padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(_iconFor(e), size: 18, color: tint),
+                  const SizedBox(width: Space.sm),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 200),
+                    child: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+                ],
               ),
-            ],
-          ),
-        ),
-      ),
+            )
+          : Material(
+              color: palette.raised,
+              elevation: 6,
+              borderRadius: BorderRadius.circular(Radii.card),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(_iconFor(e), size: 18, color: tint),
+                    const SizedBox(width: Space.sm),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 200),
+                      child: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                  ],
+                ),
+              ),
+            ),
       child: row,
     );
   }

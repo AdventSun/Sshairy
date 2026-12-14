@@ -367,16 +367,23 @@ class _MobileLinkPageState extends ConsumerState<MobileLinkPage> {
 
   Widget _buildDisconnected(BuildContext context, AppLocalizations l, ColorScheme scheme, LinkClientController client) {
     final theme = Theme.of(context);
+    final tokens = StyleTokens.of(context);
     final connecting = client.status == LinkConnectionStatus.connecting;
     final nothingFound = client.savedDesktops.isEmpty && client.discoveredDesktops.isEmpty;
     final heroFill = toneFill(context, scheme.primary, BrandPalette.of(context).surface, strength: .7);
-    final pairingActionStyle = OutlinedButton.styleFrom(
-      backgroundColor: scheme.surface,
-      minimumSize: const Size(0, MobileSize.touchTarget),
-      side: BorderSide(color: scheme.outlineVariant),
-      padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card)),
-    );
+    final pairingActionStyle = tokens.layered
+        ? OutlinedButton.styleFrom(
+            minimumSize: const Size(0, MobileSize.touchTarget),
+            padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+            shape: tokens.glass ? null : RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card)),
+          )
+        : OutlinedButton.styleFrom(
+            backgroundColor: scheme.surface,
+            minimumSize: const Size(0, MobileSize.touchTarget),
+            side: BorderSide(color: scheme.outlineVariant),
+            padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card)),
+          );
     final addressStyle = mono(context, theme.textTheme.bodySmall);
     final discoveryWidgets = <Widget>[
       _SurfaceCard(
@@ -395,7 +402,7 @@ class _MobileLinkPageState extends ConsumerState<MobileLinkPage> {
                 key: const ValueKey('link-scan-qr-button'),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(MobileSize.touchTarget),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card)),
+                  shape: tokens.glass ? null : RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card)),
                 ),
                 onPressed: connecting ? null : _scanQr,
                 icon: Icon(AppIcons.qr_code_scanner_rounded, size: 20),
@@ -567,7 +574,7 @@ class _MobileLinkPageState extends ConsumerState<MobileLinkPage> {
               key: const ValueKey('link-pair-submit'),
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(MobileSize.touchTarget),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card)),
+                shape: tokens.glass ? null : RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card)),
               ),
               onPressed: connecting ? null : _pairManual,
               child: connecting
@@ -682,15 +689,22 @@ class _MobileLinkPageState extends ConsumerState<MobileLinkPage> {
                 ),
                 if (item.command.isNotEmpty) ...[
                   const SizedBox(height: Space.sm),
-                  Container(
-                    padding: const EdgeInsets.all(Space.sm),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerLowest,
-                      borderRadius: BorderRadius.circular(Radii.control),
-                      border: Border.all(color: scheme.outlineVariant.withValues(alpha: .5)),
+                  if (StyleTokens.of(context).layered)
+                    SunkenSurface(
+                      radius: Radii.control,
+                      padding: const EdgeInsets.all(Space.sm),
+                      child: PrivacyRevealText(item.command, style: addressStyle),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.all(Space.sm),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerLowest,
+                        borderRadius: BorderRadius.circular(Radii.control),
+                        border: Border.all(color: scheme.outlineVariant.withValues(alpha: .5)),
+                      ),
+                      child: PrivacyRevealText(item.command, style: addressStyle),
                     ),
-                    child: PrivacyRevealText(item.command, style: addressStyle),
-                  ),
                 ],
                 if (item.detail.isNotEmpty) ...[const SizedBox(height: Space.xs), Text(item.detail, style: muted)],
                 const SizedBox(height: Space.md),
@@ -828,34 +842,46 @@ class _MobileLinkPageState extends ConsumerState<MobileLinkPage> {
         ),
     ];
 
-    final shareRow = Material(
-      color: scheme.surface,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(Radii.card),
-        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: .5)),
-      ),
-      child: MergeSemantics(
-        child: InkWell(
-          key: const ValueKey('link-share-files-switch'),
-          onTap: () => unawaited(_sharePhoneFiles(client, !client.sharesPhoneFiles)),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: MobileSize.touchTarget),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: Space.md),
-              child: Row(
-                children: [
-                  Icon(AppIcons.phone_android_rounded, size: 20, color: scheme.onSurfaceVariant),
-                  const SizedBox(width: Space.md),
-                  Expanded(child: Text(l.linkSharePhoneFiles)),
-                  AppSwitch(value: client.sharesPhoneFiles, onChanged: (on) => unawaited(_sharePhoneFiles(client, on))),
-                ],
-              ),
+    final tokens = StyleTokens.of(context);
+    final shareInner = MergeSemantics(
+      child: InkWell(
+        key: const ValueKey('link-share-files-switch'),
+        onTap: () => unawaited(_sharePhoneFiles(client, !client.sharesPhoneFiles)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: MobileSize.touchTarget),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.md),
+            child: Row(
+              children: [
+                Icon(AppIcons.phone_android_rounded, size: 20, color: scheme.onSurfaceVariant),
+                const SizedBox(width: Space.md),
+                Expanded(child: Text(l.linkSharePhoneFiles)),
+                AppSwitch(value: client.sharesPhoneFiles, onChanged: (on) => unawaited(_sharePhoneFiles(client, on))),
+              ],
             ),
           ),
         ),
       ),
     );
+    final shareRow = tokens.layered
+        ? RaisedSurface(
+            radius: tokens.glass ? 16 : Radii.card,
+            child: Material(
+              type: MaterialType.transparency,
+              borderRadius: BorderRadius.circular(tokens.glass ? 15 : Radii.card - 1),
+              clipBehavior: Clip.antiAlias,
+              child: shareInner,
+            ),
+          )
+        : Material(
+            color: scheme.surface,
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Radii.card),
+              side: BorderSide(color: scheme.outlineVariant.withValues(alpha: .5)),
+            ),
+            child: shareInner,
+          );
 
     /// Wide layouts lay the shortcuts and the share switch in one row; narrow ones stack the switch below.
     Widget hero(bool wide) {
@@ -1061,6 +1087,29 @@ class _SurfaceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = StyleTokens.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    if (tokens.layered) {
+      final radius = tokens.glass ? 20.0 : 16.0;
+      final fill = color == null
+          ? null
+          : List.filled(2, tokens.glass ? color!.withValues(alpha: dark ? .58 : .68) : color!);
+      final ring = border == null || tokens.glass ? null : List.filled(2, border!);
+      return Padding(
+        padding: const EdgeInsets.only(bottom: Space.sm),
+        child: RaisedSurface(
+          radius: radius,
+          fill: fill,
+          ring: ring,
+          child: Material(
+            type: MaterialType.transparency,
+            borderRadius: BorderRadius.circular(radius - 1),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(padding: padding, child: child),
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.sm),
       child: Material(
@@ -1176,6 +1225,28 @@ class _ActionTile extends StatelessWidget {
               Text(label, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: style),
             ],
           );
+    final tokens = StyleTokens.of(context);
+    final tap = InkWell(
+      onTap: busy ? null : onTap,
+      child: Padding(
+        padding: wide
+            ? const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm + 2)
+            : const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.md),
+        child: content,
+      ),
+    );
+    if (tokens.layered) {
+      final radius = tokens.glass ? 16.0 : Radii.card;
+      return RaisedSurface(
+        radius: radius,
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(radius - 1),
+          clipBehavior: Clip.antiAlias,
+          child: tap,
+        ),
+      );
+    }
     return Material(
       color: scheme.surface,
       clipBehavior: Clip.antiAlias,
@@ -1183,15 +1254,7 @@ class _ActionTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(Radii.card),
         side: BorderSide(color: scheme.outlineVariant.withValues(alpha: .5)),
       ),
-      child: InkWell(
-        onTap: busy ? null : onTap,
-        child: Padding(
-          padding: wide
-              ? const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm + 2)
-              : const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.md),
-          child: content,
-        ),
-      ),
+      child: tap,
     );
   }
 }

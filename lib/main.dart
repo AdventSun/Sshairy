@@ -111,23 +111,47 @@ class _SshairyAppState extends ConsumerState<SshairyApp> {
   Widget build(BuildContext context) {
     final problem = ref.watch(configurationCheckProvider);
     if (problem == null) ref.read(syncProvider);
-    final settings = problem == null ? ref.watch(settingsProvider) : const Settings();
-    SecretFilter.enabled = settings.get(SettingKeys.aiSecretFilter);
-    if (problem == null && _mirroredRenderer != settings.renderer) {
-      _mirroredRenderer = settings.renderer;
+    final app = problem == null
+        ? ref.watch(
+            settingsProvider.select(
+              (s) => (
+                aiSecretFilter: s.get(SettingKeys.aiSecretFilter),
+                renderer: s.renderer,
+                accent: s.accent,
+                uiFontSize: s.uiFontSize,
+                uiFontFamily: s.uiFontFamily,
+                terminalFontFamily: s.terminalFontFamily,
+                interfaceStyle: s.interfaceStyle,
+                themeMode: s.themeMode,
+                motion: s.motion,
+                uiScale: s.uiScale,
+                locale: s.locale,
+              ),
+            ),
+          )
+        : (
+            aiSecretFilter: const Settings().get(SettingKeys.aiSecretFilter),
+            renderer: const Settings().renderer,
+            accent: const Settings().accent,
+            uiFontSize: const Settings().uiFontSize,
+            uiFontFamily: const Settings().uiFontFamily,
+            terminalFontFamily: const Settings().terminalFontFamily,
+            interfaceStyle: const Settings().interfaceStyle,
+            themeMode: const Settings().themeMode,
+            motion: const Settings().motion,
+            uiScale: const Settings().uiScale,
+            locale: const Settings().locale,
+          );
+    SecretFilter.enabled = app.aiSecretFilter;
+    if (problem == null && _mirroredRenderer != app.renderer) {
+      _mirroredRenderer = app.renderer;
       try {
-        mirrorRenderer(ref.read(dataLocationProvider), settings.renderer.name);
+        mirrorRenderer(ref.read(dataLocationProvider), app.renderer.name);
       } on FileSystemException {
         // The runner then uses the default renderer; the setting itself is saved.
       }
     }
-    final inputs = (
-      settings.accent,
-      settings.uiFontSize,
-      settings.uiFontFamily,
-      settings.terminalFontFamily,
-      settings.interfaceStyle,
-    );
+    final inputs = (app.accent, app.uiFontSize, app.uiFontFamily, app.terminalFontFamily, app.interfaceStyle);
     if (_themeInputs != inputs) {
       final restyled = _themeInputs != null && _themeInputs!.$5 != inputs.$5;
       _themeInputs = inputs;
@@ -146,23 +170,23 @@ class _SshairyAppState extends ConsumerState<SshairyApp> {
       // Interpolating ThemeData rebuilds every themed form field on every tick.
       // Apply the palette once; controls keep their own local transitions.
       themeAnimationDuration: Duration.zero,
-      themeMode: settings.themeMode,
-      builder: (context, child) => PrivacyScope(
-        enabled: settings.privacyMode,
+      themeMode: app.themeMode,
+      builder: (context, child) => _PrivacyScopeHost(
+        active: problem == null,
         child: MotionScope(
-          level: settings.motion,
+          level: app.motion,
           child: ImageCacheBudget(
             child: WindowBrandIcon(
               window: widget.window,
               child: InterfaceScale(
-                scale: settings.uiScale,
+                scale: app.uiScale,
                 child: MobileLockGate(child: child ?? const SizedBox.shrink()),
               ),
             ),
           ),
         ),
       ),
-      locale: settings.locale == null ? null : Locale(settings.locale!),
+      locale: app.locale == null ? null : Locale(app.locale!),
       localizationsDelegates: const [
         AppLocalizations.delegate,
         GlobalMaterialLocalizations.delegate,
@@ -195,4 +219,19 @@ class _SshairyAppState extends ConsumerState<SshairyApp> {
           : ConfigurationErrorPage(problem),
     );
   }
+}
+
+/// Scopes [PrivacyScope] updates to its own [ConsumerWidget] so toggling privacy mode does not
+/// rebuild [MaterialApp] or the root workspace wrappers.
+class _PrivacyScopeHost extends ConsumerWidget {
+  const _PrivacyScopeHost({required this.active, required this.child});
+
+  final bool active;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => PrivacyScope(
+    enabled: active && ref.watch(settingsProvider.select((s) => s.privacyMode)),
+    child: child,
+  );
 }

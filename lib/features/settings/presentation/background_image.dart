@@ -22,12 +22,11 @@ class BackgroundImageView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(settingsProvider);
+    final savedAlpha = ref.watch(settingsProvider.select((s) => s.get<double>(imageOpacitySetting(slot))));
+    final imageId = ref.watch(settingsProvider.select((s) => s.get(imageSetting(slot))));
     final preview = ref.watch(backgroundImagesProvider);
-    final alpha = opacity ?? preview[slot] ?? settings.get<double>(imageOpacitySetting(slot));
-    final file = active && alpha > 0
-        ? ref.watch(backgroundImageStoreProvider).file(settings.get(imageSetting(slot)))
-        : null;
+    final alpha = opacity ?? preview[slot] ?? savedAlpha;
+    final file = active && alpha > 0 ? ref.watch(backgroundImageStoreProvider).file(imageId) : null;
     return IgnorePointer(
       child: ExcludeSemantics(
         child: ColoredBox(

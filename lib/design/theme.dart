@@ -337,14 +337,30 @@ ThemeData buildTheme(
         side: BorderSide(color: layered ? tokens.raisedEdge : scheme.outlineVariant),
       ),
     ),
+    appBarTheme: AppBarTheme(
+      backgroundColor: tokens.glass
+          ? Color.alphaBlend(tokens.popupFill.first, tokens.canvas)
+          : tokens.canvasOr(palette.surface),
+      foregroundColor: scheme.onSurface,
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
+      elevation: 0,
+    ),
     dialogTheme: DialogThemeData(
       backgroundColor: scheme.surfaceContainerHigh,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.panel)),
     ),
     bottomSheetTheme: BottomSheetThemeData(
-      backgroundColor: scheme.surfaceContainerHigh,
+      backgroundColor: tokens.glass
+          ? Colors.transparent
+          : layered
+          ? tokens.raisedFill.first
+          : scheme.surfaceContainerHigh,
       surfaceTintColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.panel))),
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(tokens.glass ? 22 : Radii.panel)),
+      ),
     ),
     pageTransitionsTheme: PageTransitionsTheme(
       builders: {for (final p in TargetPlatform.values) p: const AppPageTransitionsBuilder()},

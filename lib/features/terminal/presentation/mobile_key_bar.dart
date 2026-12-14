@@ -148,6 +148,7 @@ class _MobileTerminalKeyBarState extends State<MobileTerminalKeyBar> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final palette = BrandPalette.of(context);
+    final tokens = StyleTokens.of(context);
     final l = AppLocalizations.of(context);
 
     final hasCompletions =
@@ -155,7 +156,7 @@ class _MobileTerminalKeyBarState extends State<MobileTerminalKeyBar> {
         (widget.suggestions.isNotEmpty && widget.onAcceptSuggestion != null);
 
     return Material(
-      color: palette.surface,
+      color: tokens.layered ? tokens.canvas : palette.surface,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -166,8 +167,8 @@ class _MobileTerminalKeyBarState extends State<MobileTerminalKeyBar> {
               key: const ValueKey('mobile-completion-bar'),
               height: 36,
               decoration: BoxDecoration(
-                color: palette.raised,
-                border: Border(top: BorderSide(color: scheme.outlineVariant.withValues(alpha: .4))),
+                color: tokens.layered ? tokens.canvas : palette.raised,
+                border: Border(top: BorderSide(color: tokens.layered ? tokens.raisedEdge : scheme.outlineVariant.withValues(alpha: .4))),
               ),
               child: ListView(
                 scrollDirection: Axis.horizontal,
@@ -264,24 +265,37 @@ class _MobileTerminalKeyBarState extends State<MobileTerminalKeyBar> {
               key: const ValueKey('mobile-terminal-draft-bar'),
               padding: const EdgeInsets.fromLTRB(Space.md, Space.xs, Space.sm, Space.xs),
               decoration: BoxDecoration(
-                color: palette.raised,
-                border: Border(top: BorderSide(color: scheme.outlineVariant.withValues(alpha: .45))),
+                color: tokens.layered ? tokens.canvas : palette.raised,
+                border: Border(
+                  top: BorderSide(color: tokens.layered ? tokens.raisedEdge : scheme.outlineVariant.withValues(alpha: .45)),
+                ),
               ),
               child: Row(
                 children: [
                   Expanded(
-                    child: TextField(
-                      controller: _draftController,
-                      focusNode: _draftFocus,
-                      style: mono(context, Theme.of(context).textTheme.bodyMedium),
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _submitDraft(run: true),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        border: InputBorder.none,
-                        hintText: l.mobileDraftPlaceholder,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xs),
-                      ),
+                    child: Builder(
+                      builder: (context) {
+                        final field = TextField(
+                          controller: _draftController,
+                          focusNode: _draftFocus,
+                          style: mono(context, Theme.of(context).textTheme.bodyMedium),
+                          textInputAction: TextInputAction.send,
+                          onSubmitted: (_) => _submitDraft(run: true),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            filled: !tokens.layered,
+                            fillColor: Colors.transparent,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            hintText: l.mobileDraftPlaceholder,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+                          ),
+                        );
+                        return tokens.layered
+                            ? SunkenSurface(radius: tokens.glass ? Radii.pill : Radii.control, child: field)
+                            : field;
+                      },
                     ),
                   ),
                   if (widget.onGenerateDraft != null)
@@ -516,6 +530,14 @@ class _TrackpadChipState extends State<_TrackpadChip> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final palette = BrandPalette.of(context);
+    final tokens = StyleTokens.of(context);
+    final radius = tokens.glass ? Radii.pill : Radii.control;
+    final child = Container(
+      constraints: const BoxConstraints(minWidth: 42),
+      padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+      alignment: Alignment.center,
+      child: Icon(AppIcons.open_with_rounded, size: 16, color: _active ? scheme.onPrimary : palette.primary),
+    );
     return Tooltip(
       message: widget.tooltip,
       child: Padding(
@@ -525,18 +547,19 @@ class _TrackpadChipState extends State<_TrackpadChip> {
           onPanUpdate: _onPanUpdate,
           onPanEnd: _onPanEnd,
           onPanCancel: () => setState(() => _active = false),
-          child: AnimatedContainer(
-            duration: Motion.of(context, Motion.quick),
-            curve: Motion.move,
-            constraints: const BoxConstraints(minWidth: 42),
-            padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-            decoration: BoxDecoration(
-              color: _active ? palette.primary : scheme.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(Radii.control),
-            ),
-            alignment: Alignment.center,
-            child: Icon(AppIcons.open_with_rounded, size: 16, color: _active ? scheme.onPrimary : palette.primary),
-          ),
+          child: tokens.layered
+              ? (_active
+                    ? RaisedSurface.accent(palette.primary, radius: radius, child: child)
+                    : RaisedSurface(radius: radius, shadows: const [], child: child))
+              : AnimatedContainer(
+                  duration: Motion.of(context, Motion.quick),
+                  curve: Motion.move,
+                  decoration: BoxDecoration(
+                    color: _active ? palette.primary : scheme.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(Radii.control),
+                  ),
+                  child: child,
+                ),
         ),
       ),
     );
@@ -570,6 +593,24 @@ class _RepeatableKeyChipState extends State<_RepeatableKeyChip> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = StyleTokens.of(context);
+    final radius = tokens.glass ? Radii.pill : Radii.control;
+    final content = InkWell(
+      borderRadius: BorderRadius.circular(radius),
+      onTap: widget.onFire,
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 36),
+        padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+        alignment: Alignment.center,
+        child: Text(
+          widget.label,
+          style: mono(
+            context,
+            Theme.of(context).textTheme.labelMedium,
+          ).copyWith(fontWeight: FontWeight.w600, color: scheme.onSurface),
+        ),
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: GestureDetector(
@@ -579,26 +620,22 @@ class _RepeatableKeyChipState extends State<_RepeatableKeyChip> {
         },
         onLongPressEnd: (_) => _stop(),
         onLongPressCancel: _stop,
-        child: Material(
-          color: scheme.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(Radii.control),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(Radii.control),
-            onTap: widget.onFire,
-            child: Container(
-              constraints: const BoxConstraints(minWidth: 36),
-              padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-              alignment: Alignment.center,
-              child: Text(
-                widget.label,
-                style: mono(
-                  context,
-                  Theme.of(context).textTheme.labelMedium,
-                ).copyWith(fontWeight: FontWeight.w600, color: scheme.onSurface),
+        child: tokens.layered
+            ? RaisedSurface(
+                radius: radius,
+                shadows: const [],
+                child: Material(
+                  type: MaterialType.transparency,
+                  borderRadius: BorderRadius.circular(radius),
+                  clipBehavior: Clip.antiAlias,
+                  child: content,
+                ),
+              )
+            : Material(
+                color: scheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(Radii.control),
+                child: content,
               ),
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -613,28 +650,42 @@ class _KeyChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: Material(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(Radii.control),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(Radii.control),
-          onTap: onTap,
-          child: Container(
-            constraints: const BoxConstraints(minWidth: 36),
-            padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-            alignment: Alignment.center,
-            child: Text(
-              label,
-              style: mono(
-                context,
-                Theme.of(context).textTheme.labelMedium,
-              ).copyWith(fontWeight: FontWeight.w600, color: scheme.onSurface),
-            ),
-          ),
+    final tokens = StyleTokens.of(context);
+    final radius = tokens.glass ? Radii.pill : Radii.control;
+    final content = InkWell(
+      borderRadius: BorderRadius.circular(radius),
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 36),
+        padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          style: mono(
+            context,
+            Theme.of(context).textTheme.labelMedium,
+          ).copyWith(fontWeight: FontWeight.w600, color: scheme.onSurface),
         ),
       ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: tokens.layered
+          ? RaisedSurface(
+              radius: radius,
+              shadows: const [],
+              child: Material(
+                type: MaterialType.transparency,
+                borderRadius: BorderRadius.circular(radius),
+                clipBehavior: Clip.antiAlias,
+                child: content,
+              ),
+            )
+          : Material(
+              color: scheme.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(Radii.control),
+              child: content,
+            ),
     );
   }
 }
@@ -656,6 +707,8 @@ class _ModifierChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final tokens = StyleTokens.of(context);
+    final radius = tokens.glass ? Radii.pill : Radii.control;
     final active = state != TouchModifierState.off;
     final locked = state == TouchModifierState.locked;
     final bg = locked
@@ -668,47 +721,59 @@ class _ModifierChip extends StatelessWidget {
         : active
         ? scheme.primary
         : scheme.onSurface;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: AnimatedContainer(
-        duration: Motion.of(context, Motion.quick),
-        curve: Motion.move,
-        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(Radii.control)),
-        child: Material(
-          type: MaterialType.transparency,
-          borderRadius: BorderRadius.circular(Radii.control),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(Radii.control),
-            onTap: onTap,
-            onLongPress: onLongPress,
-            onDoubleTap: onDoubleTap,
-            child: Container(
-              constraints: const BoxConstraints(minWidth: 44),
-              padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-              alignment: Alignment.center,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 3,
-                children: [
-                  Text(
-                    label,
-                    style: mono(
-                      context,
-                      Theme.of(context).textTheme.labelMedium,
-                    ).copyWith(fontWeight: FontWeight.w700, color: fg),
-                  ),
-                  if (locked)
-                    Container(
-                      width: 4,
-                      height: 4,
-                      decoration: BoxDecoration(color: fg, shape: BoxShape.circle),
-                    ),
-                ],
+    final inner = Material(
+      type: MaterialType.transparency,
+      borderRadius: BorderRadius.circular(radius),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(radius),
+        onTap: onTap,
+        onLongPress: onLongPress,
+        onDoubleTap: onDoubleTap,
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 44),
+          padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+          alignment: Alignment.center,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 3,
+            children: [
+              Text(
+                label,
+                style: mono(
+                  context,
+                  Theme.of(context).textTheme.labelMedium,
+                ).copyWith(fontWeight: FontWeight.w700, color: fg),
               ),
-            ),
+              if (locked)
+                Container(
+                  width: 4,
+                  height: 4,
+                  decoration: BoxDecoration(color: fg, shape: BoxShape.circle),
+                ),
+            ],
           ),
         ),
       ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: tokens.layered
+          ? (locked
+                ? RaisedSurface.accent(scheme.primary, radius: radius, child: inner)
+                : RaisedSurface(
+                    radius: radius,
+                    shadows: const [],
+                    fill: active ? List.filled(2, scheme.primary.withValues(alpha: .18)) : null,
+                    ring: active ? List.filled(2, scheme.primary.withValues(alpha: .42)) : null,
+                    child: inner,
+                  ))
+          : AnimatedContainer(
+              duration: Motion.of(context, Motion.quick),
+              curve: Motion.move,
+              decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(Radii.control)),
+              child: inner,
+            ),
     );
   }
 }

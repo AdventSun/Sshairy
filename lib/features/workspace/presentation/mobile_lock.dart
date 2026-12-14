@@ -75,6 +75,7 @@ class _MobileLockGateState extends ConsumerState<MobileLockGate> with WidgetsBin
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final palette = BrandPalette.of(context);
+    final tokens = StyleTokens.of(context);
     return Stack(
       children: [
         // Focus leaves the covered pages, so the keyboard closes and keys cannot reach a terminal underneath.
@@ -90,7 +91,7 @@ class _MobileLockGateState extends ConsumerState<MobileLockGate> with WidgetsBin
                   ? const SizedBox.shrink()
                   : Material(
                       key: const ValueKey('mobile-lock-overlay'),
-                      color: palette.background,
+                      color: tokens.canvasOr(palette.background),
                       child: SafeArea(
                         child: Center(
                           child: Padding(

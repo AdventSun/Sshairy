@@ -1,9 +1,12 @@
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+
+import 'interface_style.dart';
 
 /// How much the interface animates (docs/UI.md §2). The app setting is published by [MotionScope].
 ///
@@ -1128,16 +1131,74 @@ Future<T?> showAppBottomSheet<T>({
       reverseCurve: Motion.exit,
     ),
   };
+  final tokens = StyleTokens.of(context);
+  final glass = tokens.glass;
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: isScrollControlled,
     useSafeArea: useSafeArea,
-    showDragHandle: showDragHandle,
+    showDragHandle: !glass && showDragHandle,
     isDismissible: isDismissible,
     enableDrag: enableDrag,
+    backgroundColor: glass ? Colors.transparent : null,
     sheetAnimationStyle: style,
-    builder: (sheetContext) => _SheetMotionScope(child: Builder(builder: builder)),
+    builder: (sheetContext) => _SheetMotionScope(
+      child: _StyledSheetSurface(
+        showHandle: glass && showDragHandle,
+        child: Builder(builder: builder),
+      ),
+    ),
   );
+}
+
+class _StyledSheetSurface extends StatelessWidget {
+  const _StyledSheetSurface({required this.showHandle, required this.child});
+
+  final bool showHandle;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = StyleTokens.of(context);
+    if (!tokens.glass) return child;
+    final scheme = Theme.of(context).colorScheme;
+    const radius = BorderRadius.vertical(top: Radius.circular(22));
+    return ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: tokens.popupFill.first,
+            borderRadius: radius,
+            border: Border.all(color: tokens.raisedEdge, width: 1),
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: showHandle
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: Container(
+                          width: 34,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: scheme.onSurfaceVariant.withValues(alpha: .38),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
+                      ),
+                      Flexible(child: child),
+                    ],
+                  )
+                : child,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _SheetMotionScope extends StatefulWidget {

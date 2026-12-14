@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../design/dock_panel.dart';
 import '../../../design/menu.dart';
+import '../../../design/popup.dart';
 import '../../../design/privacy.dart';
 import '../../../design/sidebar_frame.dart';
 import '../../../design/theme.dart';
@@ -649,6 +650,7 @@ class _MobileTerminalScreenState extends ConsumerState<MobileTerminalScreen> {
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final palette = BrandPalette.of(context);
+    final tokens = StyleTokens.of(context);
     final link = ref.watch(linkClientControllerProvider);
     final airyOpen = _rightPanel == _TabletSidePanel.airy;
     final snippetsOpen = _rightPanel == _TabletSidePanel.snippets;
@@ -657,8 +659,14 @@ class _MobileTerminalScreenState extends ConsumerState<MobileTerminalScreen> {
       height: WorkspaceSize.titleBar,
       padding: const EdgeInsets.symmetric(horizontal: Space.xs),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        border: Border(bottom: BorderSide(color: scheme.outlineVariant.withValues(alpha: .35))),
+        color: tokens.glass
+            ? Color.alphaBlend(tokens.popupFill.first, tokens.canvas)
+            : tokens.layered
+            ? tokens.canvas
+            : scheme.surfaceContainerLow,
+        border: Border(
+          bottom: BorderSide(color: tokens.layered ? tokens.raisedEdge : scheme.outlineVariant.withValues(alpha: .35)),
+        ),
       ),
       child: Row(
         children: [
@@ -857,7 +865,15 @@ class _MobileTerminalScreenState extends ConsumerState<MobileTerminalScreen> {
       ],
     );
 
+    final tokens = StyleTokens.of(context);
     if (compactPill) {
+      if (tokens.layered) {
+        return PopupSurface(
+          radius: Radii.pill,
+          padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+          child: row,
+        );
+      }
       return Material(
         elevation: 3,
         color: palette.surface.withValues(alpha: .94),
@@ -872,8 +888,14 @@ class _MobileTerminalScreenState extends ConsumerState<MobileTerminalScreen> {
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: Space.sm),
       decoration: BoxDecoration(
-        color: palette.surface,
-        border: Border(bottom: BorderSide(color: scheme.outlineVariant.withValues(alpha: .35))),
+        color: tokens.glass
+            ? Color.alphaBlend(tokens.popupFill.first, tokens.canvas)
+            : tokens.layered
+            ? tokens.raisedFill.first
+            : palette.surface,
+        border: Border(
+          bottom: BorderSide(color: tokens.layered ? tokens.raisedEdge : scheme.outlineVariant.withValues(alpha: .35)),
+        ),
       ),
       child: row,
     );
@@ -970,36 +992,45 @@ class _MobileTerminalScreenState extends ConsumerState<MobileTerminalScreen> {
                               compactPill: true,
                             ),
                           )
-                        : Material(
+                        : Builder(
                             key: const ValueKey('landscape-bar-collapsed'),
-                            elevation: 2,
-                            color: palette.surface.withValues(alpha: .86),
-                            borderRadius: BorderRadius.circular(Radii.pill),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(Radii.pill),
-                              onTap: () => setState(() => _landscapeBarExpanded = true),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 6),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    ListenableBuilder(
-                                      listenable: activeSession,
-                                      builder: (_, _) => SessionStatusIcon(activeSession.status),
-                                    ),
-                                    const SizedBox(width: Space.xs),
-                                    PrivacyText(
-                                      activeSession.title,
-                                      style: Theme.of(context).textTheme.labelMedium,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    const SizedBox(width: 2),
-                                    Icon(AppIcons.expand_more_rounded, size: 16),
-                                  ],
+                            builder: (context) {
+                              final tokens = StyleTokens.of(context);
+                              final tap = InkWell(
+                                borderRadius: BorderRadius.circular(Radii.pill),
+                                onTap: () => setState(() => _landscapeBarExpanded = true),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 6),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      ListenableBuilder(
+                                        listenable: activeSession,
+                                        builder: (_, _) => SessionStatusIcon(activeSession.status),
+                                      ),
+                                      const SizedBox(width: Space.xs),
+                                      PrivacyText(
+                                        activeSession.title,
+                                        style: Theme.of(context).textTheme.labelMedium,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      const SizedBox(width: 2),
+                                      Icon(AppIcons.expand_more_rounded, size: 16),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ),
+                              );
+                              if (tokens.layered) {
+                                return PopupSurface(radius: Radii.pill, child: tap);
+                              }
+                              return Material(
+                                elevation: 2,
+                                color: palette.surface.withValues(alpha: .86),
+                                borderRadius: BorderRadius.circular(Radii.pill),
+                                child: tap,
+                              );
+                            },
                           ),
                   ),
                 ),
@@ -1226,78 +1257,83 @@ class _TabletTabChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final tokens = StyleTokens.of(context);
+    final radius = tokens.glass ? Radii.pill : Radii.control;
     final title = PrivacyScope.mask(context, tab.title ?? session.title);
-    return Padding(
-      padding: const EdgeInsets.only(right: Space.xs),
-      child: Center(
-        child: AnimatedContainer(
-          duration: Motion.of(context, Motion.quick),
-          decoration: BoxDecoration(
-            color: selected ? scheme.surface : Colors.transparent,
-            borderRadius: BorderRadius.circular(Radii.control),
-            border: Border.all(color: selected ? scheme.outlineVariant : Colors.transparent),
-            boxShadow: selected
-                ? [BoxShadow(color: scheme.shadow.withValues(alpha: .06), blurRadius: 4, offset: const Offset(0, 1))]
-                : null,
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(Radii.control),
-              onTap: onTap,
-              onLongPress: onLongPress,
-              child: IntrinsicWidth(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minWidth: WorkspaceSize.tabMin, maxWidth: WorkspaceSize.tabMax),
-                  child: SizedBox(
-                    height: 32,
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: Space.sm, right: Space.xs),
-                      child: Row(
-                        children: [
-                          SizedBox.square(
-                            dimension: 14,
-                            child: Center(
-                              child: ListenableBuilder(
-                                listenable: session,
-                                builder: (_, _) => SessionStatusIcon(session.status, unread: session.unread),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: Space.sm),
-                          Expanded(
-                            child: Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                                color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
-                                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: Space.xs),
-                          SizedBox.square(
-                            dimension: 24,
-                            child: IconButton(
-                              key: ValueKey('tablet-tab-close-${tab.id.value}'),
-                              tooltip: l.close,
-                              padding: EdgeInsets.zero,
-                              iconSize: 14,
-                              color: scheme.onSurfaceVariant,
-                              onPressed: onClose,
-                              icon: Icon(AppIcons.close_rounded),
-                            ),
-                          ),
-                        ],
+    final inner = Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(radius),
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: IntrinsicWidth(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: WorkspaceSize.tabMin, maxWidth: WorkspaceSize.tabMax),
+            child: SizedBox(
+              height: 32,
+              child: Padding(
+                padding: const EdgeInsets.only(left: Space.sm, right: Space.xs),
+                child: Row(
+                  children: [
+                    SizedBox.square(
+                      dimension: 14,
+                      child: Center(
+                        child: ListenableBuilder(
+                          listenable: session,
+                          builder: (_, _) => SessionStatusIcon(session.status, unread: session.unread),
+                        ),
                       ),
                     ),
-                  ),
+                    const SizedBox(width: Space.sm),
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
+                          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: Space.xs),
+                    SizedBox.square(
+                      dimension: 24,
+                      child: IconButton(
+                        key: ValueKey('tablet-tab-close-${tab.id.value}'),
+                        tooltip: l.close,
+                        padding: EdgeInsets.zero,
+                        iconSize: 14,
+                        color: scheme.onSurfaceVariant,
+                        onPressed: onClose,
+                        icon: Icon(AppIcons.close_rounded),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
           ),
         ),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(right: Space.xs),
+      child: Center(
+        child: tokens.layered && selected
+            ? RaisedSurface(radius: radius, child: inner)
+            : AnimatedContainer(
+                duration: Motion.of(context, Motion.quick),
+                decoration: BoxDecoration(
+                  color: selected ? scheme.surface : Colors.transparent,
+                  borderRadius: BorderRadius.circular(radius),
+                  border: Border.all(color: selected ? scheme.outlineVariant : Colors.transparent),
+                  boxShadow: selected
+                      ? [BoxShadow(color: scheme.shadow.withValues(alpha: .06), blurRadius: 4, offset: const Offset(0, 1))]
+                      : null,
+                ),
+                child: inner,
+              ),
       ),
     );
   }

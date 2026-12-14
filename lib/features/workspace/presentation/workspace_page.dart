@@ -479,10 +479,10 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(settingsProvider);
     if (isCompactWorkspace(context)) {
       return const MobileWorkspace();
     }
+    final settings = ref.watch(settingsProvider);
     final l = AppLocalizations.of(context);
     final state = ref.watch(workspaceProvider);
     final sessions = ref.watch(terminalSessionsProvider);
