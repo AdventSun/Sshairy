@@ -47,6 +47,7 @@ class StyleTokens extends ThemeExtension<StyleTokens> {
     required this.popupFill,
     required this.glassMeniscus,
     required this.glassHairline,
+    this.lightGlass = false,
     required this.sunkenFill,
     required this.sunkenRing,
     required this.sunkenShade,
@@ -61,34 +62,35 @@ class StyleTokens extends ThemeExtension<StyleTokens> {
     final dark = p.brightness == Brightness.dark;
     Color mix(Color a, Color b, double t) => Color.lerp(a, b, t)!;
     if (style == InterfaceStyle.dew) {
-      // Keep the user's BrandPalette untouched: canvas is exact p.background; glass surfaces are uniform clear glass.
+      // Keep the user's BrandPalette strictly untouched: only pure white/black alpha and p.surface / p.borderSubtle.
       final glassCard = dark
           ? Color.alphaBlend(Colors.white.withValues(alpha: .07), p.surface).withValues(alpha: .54)
-          : Colors.white.withValues(alpha: .64);
+          : p.surface.withValues(alpha: .62);
       final glassPopup = dark
           ? Color.alphaBlend(Colors.white.withValues(alpha: .08), p.surface).withValues(alpha: .58)
-          : Colors.white.withValues(alpha: .62);
+          : p.surface.withValues(alpha: .68);
       final rimHi = Colors.white.withValues(alpha: dark ? .52 : 1.0);
-      final rimMid = Colors.white.withValues(alpha: dark ? .32 : .84);
-      final rimLo = Colors.white.withValues(alpha: dark ? .05 : .22);
+      final rimMid = Colors.white.withValues(alpha: dark ? .32 : .94);
+      final rimLo = dark ? Colors.white.withValues(alpha: .05) : p.borderSubtle.withValues(alpha: .8);
       return StyleTokens(
         style: style,
         canvas: p.background,
         raisedFill: [glassCard, glassCard],
-        // Sweep stops: [0° right, 45° bottom-right peak, 135° bottom-left valley, 225° top-left peak, 315° top-right valley].
+        // Dark sweep stops: [0° right, 45° bottom-right peak, 135° bottom-left valley, 225° top-left peak, 315° top-right valley].
         raisedRing: [rimLo, rimMid, rimLo, rimHi, rimLo],
-        raisedEdge: dark ? Colors.white.withValues(alpha: .16) : Colors.black.withValues(alpha: .08),
+        raisedEdge: dark ? Colors.white.withValues(alpha: .16) : p.borderSubtle.withValues(alpha: .62),
         popupFill: [glassPopup, glassPopup],
-        glassMeniscus: Colors.white.withValues(alpha: dark ? .13 : .82),
-        glassHairline: dark ? Colors.white.withValues(alpha: .06) : Colors.black.withValues(alpha: .07),
-        sunkenFill: dark ? Colors.white.withValues(alpha: .055) : p.text.withValues(alpha: .04),
+        glassMeniscus: dark ? Colors.white.withValues(alpha: .13) : p.borderSubtle.withValues(alpha: .85),
+        lightGlass: !dark,
+        glassHairline: dark ? Colors.white.withValues(alpha: .06) : p.borderSubtle.withValues(alpha: .58),
+        sunkenFill: dark ? Colors.white.withValues(alpha: .055) : p.surface.withValues(alpha: .68),
         sunkenRing: dark
             ? [Colors.white.withValues(alpha: .06), Colors.white.withValues(alpha: .16)]
-            : [Colors.black.withValues(alpha: .08), Colors.white.withValues(alpha: .9)],
+            : [p.borderSubtle.withValues(alpha: .72), Colors.white.withValues(alpha: .98)],
         sunkenShade: Colors.black.withValues(alpha: dark ? .14 : .03),
-        fieldBorder: dark ? Colors.white.withValues(alpha: .15) : Colors.black.withValues(alpha: .1),
-        shadowNear: Colors.black.withValues(alpha: dark ? .28 : .04),
-        shadowFar: Colors.black.withValues(alpha: dark ? .36 : .07),
+        fieldBorder: dark ? Colors.white.withValues(alpha: .15) : p.borderSubtle.withValues(alpha: .72),
+        shadowNear: Colors.black.withValues(alpha: dark ? .28 : .065),
+        shadowFar: Colors.black.withValues(alpha: dark ? .36 : .08),
         flatFill: p.surface,
         flatBorder: p.borderSubtle,
       );
@@ -134,6 +136,7 @@ class StyleTokens extends ThemeExtension<StyleTokens> {
   /// The page behind raised cards; a touch deeper than the cards in layered styles.
   final Color canvas;
   final List<Color> raisedFill, raisedRing, popupFill, sunkenRing;
+  final bool lightGlass;
   final Color raisedEdge, glassMeniscus, glassHairline;
   final Color sunkenFill, sunkenShade, fieldBorder, shadowNear, shadowFar;
 
@@ -190,12 +193,15 @@ class GlassRimPainter extends CustomPainter {
     required this.meniscus,
     this.hairline = Colors.transparent,
     this.sweep = true,
+    this.light = false,
+    this.outerShadows = const [],
   });
 
   final List<Color> ring;
   final double radius;
   final Color meniscus, hairline;
-  final bool sweep;
+  final bool sweep, light;
+  final List<BoxShadow> outerShadows;
 
   static const _sweepStops = [0.0, 0.13, 0.37, 0.63, 0.88];
 
@@ -207,21 +213,26 @@ class GlassRimPainter extends CustomPainter {
     final bounds = Offset.zero & size;
     final clipRRect = RRect.fromRectAndRadius(bounds, Radius.circular(r));
 
-    // 1. Curved inner meniscus glow: clipped strictly inside the glass boundary, leaving the center crystal clear.
-    if (meniscus.a > 0 && size.width > 6 && size.height > 6) {
-      final blur = (math.min(size.width, size.height) * .12).clamp(1.8, 4.0);
-      final stroke = (blur * 1.15).clamp(2.0, 4.5);
-      canvas.save();
-      canvas.clipRRect(clipRRect);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(bounds.deflate(stroke * .35), Radius.circular(math.max(0, r - stroke * .35))),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = stroke
-          ..color = meniscus
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur),
-      );
-      canvas.restore();
+    // Fade concentric strokes away from the rim without a backdrop-sized clip or blurred masks.
+    final edge = Paint()..style = PaintingStyle.stroke;
+    for (final shadow in outerShadows) {
+      for (var i = 1; i <= 4; i++) {
+        final width = shadow.blurRadius * i * .16;
+        edge
+          ..strokeWidth = width
+          ..color = shadow.color.withValues(alpha: shadow.color.a * (5 - i) * .05);
+        canvas.drawRRect(clipRRect.inflate(width / 2), edge);
+      }
+    }
+    if (meniscus.a > 0 && maxR > 3) {
+      final depth = math.min(maxR, 9.0);
+      for (var i = 1; i <= 5; i++) {
+        final width = depth * i / 5;
+        edge
+          ..strokeWidth = width
+          ..color = meniscus.withValues(alpha: meniscus.a * (6 - i) * .036);
+        canvas.drawRRect(clipRRect.deflate(width / 2), edge);
+      }
     }
 
     // 2. Subtle outer containment hairline so clear glass stays crisp on pale canvases.
@@ -231,22 +242,27 @@ class GlassRimPainter extends CustomPainter {
         RRect.fromRectAndRadius(outer, Radius.circular(math.max(0, r - .35))),
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = .75
+          ..strokeWidth = .9
           ..color = hairline,
       );
     }
 
     // 3. Dual-corner Fresnel specular rim (peaking at top-left & bottom-right curves).
     if (ring.isNotEmpty && ring.any((c) => c.a > 0)) {
-      final rimRect = bounds.deflate(.75);
-      final rimRRect = RRect.fromRectAndRadius(rimRect, Radius.circular(math.max(0, r - .75)));
+      final rimRect = bounds.deflate(1.0);
+      final rimRRect = RRect.fromRectAndRadius(rimRect, Radius.circular(math.max(0, r - 1.0)));
       final paint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.25;
-      if (sweep && ring.length == 5) {
+        ..strokeWidth = light && sweep ? 1.65 : 1.35;
+      if (ring.every((color) => color == ring.first)) {
+        paint.color = ring.first;
+      } else if (sweep && ring.length == 5) {
+        // Aim at the midpoint of each corner arc, even on long capsules.
+        final inset = r * (1 - math.sqrt1_2);
+        final peak = light ? math.atan2(size.height / 2 - inset, size.width / 2 - inset) / (2 * math.pi) : 0.0;
         paint.shader = SweepGradient(
           colors: [...ring, ring.first],
-          stops: const [..._sweepStops, 1.0],
+          stops: light ? [0, peak, .5 - peak, .5 + peak, 1 - peak, 1] : const [..._sweepStops, 1.0],
         ).createShader(rimRect);
       } else {
         paint.shader = LinearGradient(
@@ -264,6 +280,8 @@ class GlassRimPainter extends CustomPainter {
       old.radius != radius ||
       old.meniscus != meniscus ||
       old.hairline != hairline ||
+      !listEquals(old.outerShadows, outerShadows) ||
+      old.light != light ||
       old.sweep != sweep ||
       !listEquals(old.ring, ring);
 }
@@ -363,6 +381,7 @@ class RaisedSurface extends StatelessWidget {
         return CustomPaint(
           foregroundPainter: GlassRimPainter(
             ring: [lo, mid, lo, hi, lo],
+            light: t.lightGlass,
             radius: r,
             meniscus: Colors.white.withValues(alpha: _hovered ? .36 : .28),
           ),
@@ -373,7 +392,7 @@ class RaisedSurface extends StatelessWidget {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(r),
               // Uniform luminous tinted glass — no metallic gradient.
-              gradient: _vertical([body.withValues(alpha: .88), body.withValues(alpha: .88)]),
+              color: body.withValues(alpha: .88),
               boxShadow: [
                 BoxShadow(color: Colors.black.withValues(alpha: .12), blurRadius: 3, offset: const Offset(0, 1)),
                 BoxShadow(
@@ -414,10 +433,12 @@ class RaisedSurface extends StatelessWidget {
     }
     final activeFill = fill ?? t.raisedFill;
     final activeRing = ring ?? t.raisedRing;
+    final solid = activeFill.every((color) => color == activeFill.first);
     if (t.glass) {
       final r = t.glassRadius(radius);
       final clearFill = activeFill.every((c) => c.a == 0);
       final customRing = ring != null;
+      final outerShadow = t.lightGlass && shadows == null && !clearFill;
       return CustomPaint(
         foregroundPainter: clearFill && activeRing.every((c) => c.a == 0)
             ? null
@@ -426,7 +447,9 @@ class RaisedSurface extends StatelessWidget {
                 radius: r,
                 meniscus: clearFill ? Colors.transparent : t.glassMeniscus,
                 hairline: clearFill || customRing ? Colors.transparent : t.glassHairline,
+                outerShadows: outerShadow ? t.shadows(lift) : const [],
                 sweep: !customRing,
+                light: t.lightGlass,
               ),
         child: Container(
           width: width,
@@ -434,8 +457,9 @@ class RaisedSurface extends StatelessWidget {
           padding: const EdgeInsets.all(1),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(r),
-            gradient: _vertical(activeFill),
-            boxShadow: shadows ?? t.shadows(lift),
+            color: solid ? activeFill.first : null,
+            gradient: solid ? null : _vertical(activeFill),
+            boxShadow: outerShadow ? null : shadows ?? t.shadows(lift),
           ),
           child: Container(padding: padding, alignment: alignment, child: child),
         ),
@@ -450,7 +474,8 @@ class RaisedSurface extends StatelessWidget {
         padding: const EdgeInsets.all(1),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(radius),
-          gradient: _vertical(activeFill),
+          color: solid ? activeFill.first : null,
+          gradient: solid ? null : _vertical(activeFill),
           boxShadow: shadows ?? t.shadows(lift),
         ),
         child: Container(padding: padding, alignment: alignment, child: child),
@@ -469,13 +494,15 @@ class _Ring extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = (Offset.zero & size).deflate(.5);
     final maxR = math.min(size.width, size.height) / 2;
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, Radius.circular(math.max(0, math.min(radius, maxR) - .5))),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..shader = _vertical(colors).createShader(rect),
-    );
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    if (colors.every((color) => color == colors.first)) {
+      paint.color = colors.first;
+    } else {
+      paint.shader = _vertical(colors).createShader(rect);
+    }
+    canvas.drawRRect(RRect.fromRectAndRadius(rect, Radius.circular(math.max(0, math.min(radius, maxR) - .5))), paint);
   }
 
   @override

@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshairy/design/dialog.dart';
 import 'package:sshairy/design/popup.dart';
 import 'package:sshairy/design/style_preview.dart';
 import 'package:sshairy/design/theme.dart';
@@ -104,6 +105,9 @@ void main() {
           expect(glass.raisedFill.every((c) => c.a < 1), isTrue);
           expect(glass.popupFill.every((c) => c.a < 1), isTrue);
           expect(glass.glassMeniscus.a, greaterThan(0));
+          if (brightness == Brightness.light) {
+            expect(glass.glassMeniscus.computeLuminance(), lessThan(glass.raisedFill.first.computeLuminance()));
+          }
           expect(glass.glassRadius(Radii.control), Radii.pill);
           expect(glass.glassRadius(Radii.card), greaterThan(Radii.card));
           // Primary text stays readable (>= 4.5:1) over blended Dew glass cards and popups in every theme.
@@ -199,16 +203,17 @@ void main() {
       expect(flat.border, isNotNull);
       expect(flat.boxShadow, isNull);
       final raised = await outer(InterfaceStyle.cumulus);
-      expect(raised.gradient, isA<LinearGradient>());
+      expect(raised.gradient, isNull);
+      expect(raised.color!.a, 1);
       expect(raised.boxShadow, hasLength(2));
       final glass = await outer(InterfaceStyle.dew);
-      expect(glass.gradient, isA<LinearGradient>());
-      expect((glass.gradient! as LinearGradient).colors.every((c) => c.a < 1), isTrue);
-      expect(glass.boxShadow, hasLength(2));
+      expect(glass.gradient, isNull);
+      expect(glass.color!.a, inExclusiveRange(0, 1));
+      expect(glass.boxShadow, isNull);
       final paint = tester.widget<CustomPaint>(
         find.descendant(of: find.byKey(const Key('s')), matching: find.byType(CustomPaint)).first,
       );
-      expect(paint.foregroundPainter, isA<GlassRimPainter>());
+      expect((paint.foregroundPainter! as GlassRimPainter).outerShadows, hasLength(2));
     });
 
     testWidgets('PopupSurface applies BackdropFilter only in Dew', (tester) async {
@@ -228,6 +233,33 @@ void main() {
       expect(find.byType(BackdropFilter), findsNothing);
       await show(InterfaceStyle.dew);
       expect(find.byType(BackdropFilter), findsOneWidget);
+    });
+
+    testWidgets('large Windows glass dialogs skip backdrop capture, small dialogs stay frosted', (tester) async {
+      for (final width in [WorkspaceSize.settingsDialog, 400.0]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(
+              Brightness.light,
+              Accent.blue,
+              AppFonts.uiSize,
+              null,
+              null,
+              InterfaceStyle.dew,
+            ).copyWith(platform: TargetPlatform.windows),
+            home: Scaffold(
+              body: AppDialog(width: width, content: const Text('Demo')),
+            ),
+          ),
+        );
+        expect(tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled, width == 400);
+      }
+    });
+
+    testWidgets('a live terminal keeps its subtree without a raster snapshot', (tester) async {
+      await tester.pumpWidget(const MotionSnapshot(rasterize: false, freezeLayout: true, child: SizedBox.expand()));
+      expect(find.byType(SnapshotWidget), findsNothing);
+      expect(find.descendant(of: find.byType(MotionSnapshot), matching: find.byType(RepaintBoundary)), findsOneWidget);
     });
 
     testWidgets('StylePreview renders Dew with capsule controls and localized labels', (tester) async {

@@ -687,6 +687,7 @@ class _TerminalPaneState extends ConsumerState<TerminalPane> with WidgetsBinding
     _bindAiService(ref.watch(terminalAiServiceProvider));
     final l = AppLocalizations.of(context);
     final settings = ref.watch(settingsProvider);
+    final rasterize = !Platform.isWindows || ref.watch(runningRendererProvider) != Renderer.skia;
     final copyOnSelect = settings.get(SettingKeys.copyOnSelect);
     final palette = TerminalPalette.of(Theme.of(context));
     final contrast = _terminalPaint(palette, _keywords(settings));
@@ -722,6 +723,7 @@ class _TerminalPaneState extends ConsumerState<TerminalPane> with WidgetsBinding
               // transitions elsewhere see it as a still image.
               child: MotionSnapshot(
                 freezeLayout: true,
+                rasterize: rasterize,
                 child: Listener(
                   onPointerDown: (event) {
                     if (event.kind == PointerDeviceKind.mouse && event.buttons & kPrimaryMouseButton != 0) {

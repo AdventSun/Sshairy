@@ -103,12 +103,15 @@ class MotionTracker {
 /// Shows [child] as a snapshot while [motionActivity] runs, and live otherwise. Updates during a transition appear
 /// when it ends.
 class MotionSnapshot extends StatefulWidget {
-  const MotionSnapshot({super.key, required this.child, this.freezeLayout = false});
+  const MotionSnapshot({super.key, required this.child, this.freezeLayout = false, this.rasterize = true});
 
   final Widget child;
 
   /// Keep a terminal's character grid fixed while its viewport moves, then resize it once.
   final bool freezeLayout;
+
+  /// A live repaint boundary keeps the same layout freeze without allocating a viewport-sized bitmap.
+  final bool rasterize;
 
   @override
   State<MotionSnapshot> createState() => _MotionSnapshotState();
@@ -166,12 +169,14 @@ class _MotionSnapshotState extends State<MotionSnapshot> {
       child: _SnapshotLayout(
         controller: _controller,
         freeze: widget.freezeLayout,
-        child: SnapshotWidget(
-          controller: _controller,
-          mode: SnapshotMode.permissive,
-          autoresize: true,
-          child: widget.child,
-        ),
+        child: !widget.rasterize
+            ? RepaintBoundary(child: widget.child)
+            : SnapshotWidget(
+                controller: _controller,
+                mode: SnapshotMode.permissive,
+                autoresize: true,
+                child: widget.child,
+              ),
       ),
     ),
   );

@@ -16,11 +16,13 @@ Future<T?> showAppDialog<T>({
   final window = DesktopWindow.instance;
   if (!window.value.active) unawaited(window.show());
   final dark = Theme.of(context).brightness == Brightness.dark;
+  final glass = StyleTokens.of(context).glass;
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: barrierDismissible,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.black.withValues(alpha: dark ? .5 : .28),
+    // Keep the modal veil ultra-light in light Liquid Glass so frosted dialogs stay bright instead of greying out.
+    barrierColor: Colors.black.withValues(alpha: dark ? (glass ? .36 : .5) : (glass ? .07 : .28)),
     transitionDuration: Motion.overlay(context, Motion.panel),
     pageBuilder: (context, _, _) => Builder(builder: builder),
     // Only the card animates: fading the full-screen page blended a whole window-sized layer every frame.
@@ -42,7 +44,9 @@ class _DialogMotion extends InheritedWidget {
 
 /// Applies a dialog's entrance to its card instead of the whole page (UI §2).
 class DialogMotion extends StatelessWidget {
-  const DialogMotion({super.key, required this.child});
+  const DialogMotion({super.key, required this.child, this.fade = true});
+
+  final bool fade;
 
   final Widget child;
 
@@ -50,7 +54,7 @@ class DialogMotion extends StatelessWidget {
   Widget build(BuildContext context) {
     final animation = _DialogMotion.of(context);
     if (animation == null) return child;
-    return popupTransition(context, animation, child, offset: const Offset(0, 12));
+    return popupTransition(context, animation, child, fade: fade, offset: const Offset(0, 12));
   }
 }
 
@@ -73,15 +77,18 @@ class AppDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final size = MediaQuery.sizeOf(context);
+    final large = theme.platform == TargetPlatform.windows && width >= WorkspaceSize.settingsDialog;
     final insets = MediaQuery.viewInsetsOf(context);
     final maxHeight = (size.height - insets.vertical - 2 * Space.xl).clamp(120.0, size.height);
     return Center(
       child: DialogMotion(
+        fade: !large,
         child: Padding(
           padding: const EdgeInsets.all(Space.xl) + insets,
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: width, maxHeight: maxHeight),
             child: PopupSurface(
+              frosted: !large,
               radius: Radii.panel,
               padding: const EdgeInsets.fromLTRB(Space.xl, 20, Space.xl, Space.lg),
               child: Column(

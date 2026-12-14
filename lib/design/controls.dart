@@ -159,10 +159,14 @@ Color _layeredWell(BuildContext context, bool hovered) {
   final scheme = Theme.of(context).colorScheme;
   final dark = Theme.of(context).brightness == Brightness.dark;
   if (tokens.glass) {
+    if (!dark) {
+      final base = Color.lerp(Colors.white, scheme.outlineVariant, hovered ? .48 : .32)!;
+      return base.withValues(alpha: .65);
+    }
     return Color.lerp(
       tokens.sunkenFill,
       hovered ? scheme.outline.withValues(alpha: .45) : scheme.outlineVariant.withValues(alpha: .35),
-      dark ? .25 : .35,
+      .25,
     )!;
   }
   return Color.lerp(tokens.sunkenFill, hovered ? scheme.outline : scheme.outlineVariant, dark ? .45 : .7)!;
@@ -323,7 +327,10 @@ class _AppSegmentedState<T> extends State<AppSegmented<T>> {
           : null,
     );
     final thumb = _thumb;
-    final layered = enabled && StyleTokens.of(context).layered;
+    final tokens = StyleTokens.of(context);
+    final layered = enabled && tokens.layered;
+    final glass = enabled && tokens.glass;
+    final dark = theme.brightness == Brightness.dark;
     Widget track(Widget child) => layered
         ? SunkenSurface(height: 30, radius: 15, padding: const EdgeInsets.all(1), child: child)
         : Container(
@@ -331,7 +338,7 @@ class _AppSegmentedState<T> extends State<AppSegmented<T>> {
             padding: const EdgeInsets.all(2),
             decoration: BoxDecoration(
               color: enabled
-                  ? scheme.surfaceContainerHighest.withValues(alpha: theme.brightness == Brightness.light ? 1 : .7)
+                  ? scheme.surfaceContainerHighest.withValues(alpha: !dark ? 1 : .7)
                   : palette.disabledSurface,
               borderRadius: BorderRadius.circular(Radii.pill),
             ),
@@ -346,7 +353,14 @@ class _AppSegmentedState<T> extends State<AppSegmented<T>> {
               rect: thumb,
               duration: Motion.of(context, Motion.normal),
               curve: Motion.move,
-              child: layered ? const RaisedSurface(radius: 13) : DecoratedBox(decoration: fill),
+              child: layered
+                  ? RaisedSurface(
+                      radius: 13,
+                      fill: glass && !dark
+                          ? [Colors.white.withValues(alpha: .96), Colors.white.withValues(alpha: .96)]
+                          : null,
+                    )
+                  : DecoratedBox(decoration: fill),
             ),
           Row(
             mainAxisSize: MainAxisSize.min,

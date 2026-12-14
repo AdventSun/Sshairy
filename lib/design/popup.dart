@@ -168,12 +168,14 @@ class PopupSurface extends StatelessWidget {
     this.radius = Radii.card,
     this.padding = EdgeInsets.zero,
     this.opacity = 1,
+    this.frosted = true,
   });
 
   final Widget child;
   final double radius;
   final EdgeInsetsGeometry padding;
   final double opacity;
+  final bool frosted;
 
   @override
   Widget build(BuildContext context) {
@@ -181,27 +183,31 @@ class PopupSurface extends StatelessWidget {
     final scheme = theme.colorScheme;
     final tokens = StyleTokens.of(context);
     final glassRadius = tokens.glassRadius(radius);
+
     final surface = tokens.glass
         ? DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(glassRadius),
-              boxShadow: overlayShadow(theme.brightness),
+              boxShadow: tokens.lightGlass ? null : overlayShadow(theme.brightness),
             ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(glassRadius),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-                child: CustomPaint(
-                  foregroundPainter: GlassRimPainter(
-                    ring: tokens.raisedRing,
-                    radius: glassRadius,
-                    meniscus: tokens.glassMeniscus,
-                    hairline: tokens.glassHairline,
-                  ),
+            child: CustomPaint(
+              foregroundPainter: GlassRimPainter(
+                light: tokens.lightGlass,
+                outerShadows: tokens.lightGlass ? tokens.shadows(2) : const [],
+                ring: tokens.raisedRing,
+                radius: glassRadius,
+                meniscus: tokens.glassMeniscus,
+                hairline: tokens.glassHairline,
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(glassRadius),
+                child: BackdropFilter(
+                  enabled: frosted,
+                  filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(glassRadius),
-                      color: tokens.popupFill.first,
+                      color: frosted ? tokens.popupFill.first : Color.alphaBlend(tokens.popupFill.first, tokens.canvas),
                     ),
                     child: Material(
                       type: MaterialType.transparency,

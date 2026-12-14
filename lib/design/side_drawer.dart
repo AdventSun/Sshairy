@@ -27,12 +27,17 @@ Future<T?> showFlyout<T>(BuildContext context, WidgetBuilder builder, {double wi
 
 Future<T?> _showPanel<T>(BuildContext context, WidgetBuilder builder, {required double width, required bool right}) {
   final dark = Theme.of(context).brightness == Brightness.dark;
+  final glass = StyleTokens.of(context).glass;
   final navigationWidth = SidePanelAnchor.of(context);
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.black.withValues(alpha: right ? (dark ? .4 : .18) : (dark ? .25 : .08)),
+    barrierColor: Colors.black.withValues(
+      alpha: right
+          ? (dark ? (glass ? .3 : .4) : (glass ? .06 : .18))
+          : (dark ? (glass ? .2 : .25) : (glass ? .04 : .08)),
+    ),
     transitionDuration: Motion.overlay(context, Motion.panel),
     // Focus starts inside, so Escape closes the panel even when nothing in it takes focus.
     pageBuilder: (context, animation, _) => CallbackShortcuts(
