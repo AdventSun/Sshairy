@@ -1,4 +1,4 @@
-# Sshairy 0.5.0
+# Sshairy 0.4.3
 
 <!-- zh -->
 新增「积云」和「凝露」两套界面风格。Windows 轻量模式降低了多终端切换与打开设置时的内存占用。Airy 和 MCP 新增可选的无人值守模式，手机端也能调整桌面 Airy 的模型和审批方式。
@@ -28,7 +28,7 @@
 - Android 8.0 及以上可选择 `arm64-v8a`、`armeabi-v7a` 或 `x86_64` APK，沿用预览版签名，可直接覆盖安装
 - iOS 提供未签名 IPA，需要自行签名后安装
 
-[查看自 v0.4.0 起的全部提交](https://github.com/Marchen-orz/sshairy/compare/v0.4.0...v0.5.0)
+[查看自 v0.4.0 起的全部提交](https://github.com/Marchen-orz/sshairy/compare/v0.4.0...v0.4.3)
 <!-- /zh -->
 
 <!-- en -->
@@ -59,5 +59,5 @@ Two new interface styles join Clear. Windows Light mode uses less memory when sw
 - Android 8.0 and later has separate `arm64-v8a`, `armeabi-v7a`, and `x86_64` APKs signed with the existing preview certificate, so they install over earlier versions
 - iOS has an unsigned IPA that you sign yourself before installing
 
-[View all commits since v0.4.0](https://github.com/Marchen-orz/sshairy/compare/v0.4.0...v0.5.0)
+[View all commits since v0.4.0](https://github.com/Marchen-orz/sshairy/compare/v0.4.0...v0.4.3)
 <!-- /en -->
