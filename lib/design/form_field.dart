@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'theme.dart';
 
@@ -60,6 +61,8 @@ class AppFormField extends StatelessWidget {
     return context.dependOnInheritedWidgetOfExactType<_FloatingLabelScope>() == null ? base : base + Space.xs;
   }
 
+  static double radius(BuildContext context) => StyleTokens.of(context).glass ? 14.0 : Radii.control;
+
   static Color fill(BuildContext context, {bool enabled = true}) {
     if (!enabled) return BrandPalette.of(context).disabledSurface;
     final tokens = StyleTokens.of(context);
@@ -103,12 +106,22 @@ class AppFormField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = StyleTokens.of(context);
     final style = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    final fieldRadius = StyleTokens.of(context).glass ? 14.0 : Radii.control;
-    OutlineInputBorder outline({bool enabled = true, bool focused = false, bool error = false}) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(fieldRadius),
-      borderSide: border(context, enabled: enabled, focused: focused, error: error),
-    );
+    final fieldRadius = BorderRadius.circular(radius(context));
+    OutlineInputBorder outline({bool enabled = true, bool focused = false, bool error = false}) {
+      final side = border(context, enabled: enabled, focused: focused, error: error);
+      if (!tokens.layered || !enabled) {
+        return OutlineInputBorder(borderRadius: fieldRadius, borderSide: side);
+      }
+      return SunkenInputBorder(
+        borderRadius: fieldRadius,
+        borderSide: side,
+        ring: focused || error ? null : tokens.sunkenRing,
+        shade: tokens.sunkenShade,
+      );
+    }
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -134,6 +147,156 @@ class AppFormField extends StatelessWidget {
         ),
         if (helperText != null) ...[const SizedBox(height: Space.xs), Text(helperText!, style: style)],
       ],
+    );
+  }
+}
+
+/// Sunken well surface shared by non-text form controls ([AppFieldButton], [AppSelect], shortcut capture).
+class AppFieldSurface extends StatelessWidget {
+  const AppFieldSurface({
+    super.key,
+    required this.child,
+    this.fieldKey,
+    this.enabled = true,
+    this.focused = false,
+    this.error = false,
+    this.hovered = false,
+    this.width,
+    this.height,
+    this.minWidth = 0,
+    this.padding = const EdgeInsets.symmetric(horizontal: 10, vertical: Space.xs),
+    this.alignment,
+  });
+
+  final Widget child;
+  final Key? fieldKey;
+  final bool enabled, focused, error, hovered;
+  final double? width, height;
+  final double minWidth;
+  final EdgeInsetsGeometry padding;
+  final AlignmentGeometry? alignment;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = StyleTokens.of(context);
+    final fieldRadius = AppFormField.radius(context);
+    final borderRadius = BorderRadius.circular(fieldRadius);
+    final side = AppFormField.border(context, enabled: enabled, focused: focused, error: error, hovered: hovered);
+    final sunken = tokens.layered && enabled;
+    final etchedRing = sunken && !focused && !error && !hovered;
+    final minHeight = height ?? AppFormField.height(context);
+    return CustomPaint(
+      foregroundPainter: sunken
+          ? SunkenRingPainter(
+              radius: fieldRadius,
+              ring: etchedRing ? tokens.sunkenRing : null,
+              shade: tokens.sunkenShade,
+              inset: side.width,
+            )
+          : null,
+      child: AnimatedContainer(
+        key: fieldKey,
+        duration: Motion.of(context, Motion.quick),
+        width: width,
+        height: height,
+        constraints: BoxConstraints(minWidth: minWidth, minHeight: minHeight),
+        padding: padding,
+        alignment: alignment,
+        decoration: BoxDecoration(
+          color: AppFormField.fill(context, enabled: enabled),
+          borderRadius: borderRadius,
+          border: Border.fromBorderSide(etchedRing ? side.copyWith(color: Colors.transparent) : side),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Clickable sunken form field trigger shared by selectors and pickers.
+class AppFieldButton extends StatefulWidget {
+  const AppFieldButton({
+    super.key,
+    this.fieldKey,
+    this.label,
+    this.semanticsValue,
+    this.text,
+    this.hint,
+    this.icon,
+    this.open = false,
+    this.error = false,
+    this.width,
+    required this.onPressed,
+  });
+
+  final Key? fieldKey;
+  final String? label, semanticsValue, text, hint;
+  final IconData? icon;
+  final bool open, error;
+  final double? width;
+  final VoidCallback? onPressed;
+
+  @override
+  State<AppFieldButton> createState() => _AppFieldButtonState();
+}
+
+class _AppFieldButtonState extends State<AppFieldButton> {
+  var _hovered = false, _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final enabled = widget.onPressed != null;
+    final foreground = enabled ? scheme.onSurfaceVariant : BrandPalette.of(context).textMuted;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: widget.label,
+      value: widget.semanticsValue ?? widget.text,
+      child: FocusableActionDetector(
+        enabled: enabled,
+        mouseCursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onShowHoverHighlight: (v) => setState(() => _hovered = v),
+        onFocusChange: (v) => setState(() => _focused = v),
+        shortcuts: const {
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.arrowDown): ActivateIntent(),
+        },
+        actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => widget.onPressed?.call())},
+        child: GestureDetector(
+          onTap: widget.onPressed,
+          child: AppFieldSurface(
+            fieldKey: widget.fieldKey,
+            enabled: enabled,
+            focused: _focused || widget.open,
+            error: widget.error,
+            hovered: _hovered,
+            width: widget.width,
+            child: Row(
+              children: [
+                if (widget.icon != null) ...[
+                  Icon(widget.icon, size: 16, color: foreground),
+                  const SizedBox(width: Space.sm),
+                ],
+                Expanded(
+                  child: Text(
+                    widget.text ?? widget.hint ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: widget.text == null || !enabled ? foreground : scheme.onSurface),
+                  ),
+                ),
+                AnimatedRotation(
+                  turns: widget.open ? .5 : 0,
+                  duration: Motion.of(context, Motion.normal),
+                  child: Icon(AppIcons.keyboard_arrow_down_rounded, size: 18, color: foreground),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

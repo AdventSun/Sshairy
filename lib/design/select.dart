@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'form_field.dart';
 import 'popup.dart';
@@ -53,7 +52,7 @@ class AppSelect<T> extends StatefulWidget {
 
 class _AppSelectState<T> extends State<AppSelect<T>> {
   final _field = GlobalKey();
-  var _hovered = false, _focused = false, _open = false;
+  var _open = false;
 
   Future<void> _show() async {
     final onChanged = widget.onChanged;
@@ -85,70 +84,20 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final enabled = widget.onChanged != null;
-    final palette = BrandPalette.of(context);
-    final foreground = enabled ? scheme.onSurfaceVariant : palette.textMuted;
+    final foreground = enabled ? scheme.onSurfaceVariant : BrandPalette.of(context).textMuted;
     final current = widget.options.where((o) => o.value == widget.value).firstOrNull;
     final error = widget.errorText;
-    final border = AppFormField.border(
-      context,
-      enabled: enabled,
-      focused: _focused || _open,
-      error: error != null,
-      hovered: _hovered,
-    );
-    final field = Semantics(
-      button: true,
-      enabled: enabled,
+    final field = AppFieldButton(
+      fieldKey: _field,
       label: widget.label,
-      value: current?.label,
-      child: FocusableActionDetector(
-        enabled: enabled,
-        mouseCursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-        onShowHoverHighlight: (v) => setState(() => _hovered = v),
-        onFocusChange: (v) => setState(() => _focused = v),
-        shortcuts: const {
-          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
-          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
-          SingleActivator(LogicalKeyboardKey.arrowDown): ActivateIntent(),
-        },
-        actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => _show())},
-        child: GestureDetector(
-          onTap: enabled ? _show : null,
-          child: AnimatedContainer(
-            key: _field,
-            duration: Motion.of(context, Motion.quick),
-            width: widget.width,
-            constraints: BoxConstraints(minHeight: AppFormField.height(context)),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: Space.xs),
-            decoration: BoxDecoration(
-              color: AppFormField.fill(context, enabled: enabled),
-              borderRadius: BorderRadius.circular(StyleTokens.of(context).glass ? 14 : Radii.control),
-              border: Border.fromBorderSide(border),
-            ),
-            child: Row(
-              children: [
-                if (current?.icon != null) ...[
-                  Icon(current!.icon, size: 16, color: foreground),
-                  const SizedBox(width: Space.sm),
-                ],
-                Expanded(
-                  child: Text(
-                    current?.label ?? widget.hint ?? '',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: current == null || !enabled ? foreground : scheme.onSurface),
-                  ),
-                ),
-                AnimatedRotation(
-                  turns: _open ? .5 : 0,
-                  duration: Motion.of(context, Motion.normal),
-                  child: Icon(AppIcons.keyboard_arrow_down_rounded, size: 18, color: foreground),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      semanticsValue: current?.label,
+      text: current?.label,
+      hint: widget.hint,
+      icon: current?.icon,
+      open: _open,
+      error: error != null,
+      width: widget.width,
+      onPressed: enabled ? _show : null,
     );
     if (widget.label == null && error == null) return field;
     final muted = theme.textTheme.bodySmall?.copyWith(color: foreground);

@@ -375,7 +375,6 @@ class _MobileLinkPageState extends ConsumerState<MobileLinkPage> {
         ? OutlinedButton.styleFrom(
             minimumSize: const Size(0, MobileSize.touchTarget),
             padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
-            shape: tokens.glass ? null : RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card)),
           )
         : OutlinedButton.styleFrom(
             backgroundColor: scheme.surface,
@@ -402,7 +401,9 @@ class _MobileLinkPageState extends ConsumerState<MobileLinkPage> {
                 key: const ValueKey('link-scan-qr-button'),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(MobileSize.touchTarget),
-                  shape: tokens.glass ? null : RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card)),
+                  shape: tokens.layered
+                      ? null
+                      : RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card)),
                 ),
                 onPressed: connecting ? null : _scanQr,
                 icon: Icon(AppIcons.qr_code_scanner_rounded, size: 20),
@@ -472,7 +473,12 @@ class _MobileLinkPageState extends ConsumerState<MobileLinkPage> {
                 key: ValueKey('link-discovered-${d.deviceId}'),
                 leading: AppIconBadge(icon: AppIcons.desktop_windows_rounded, tone: scheme.primary),
                 title: Text(d.name, overflow: TextOverflow.ellipsis),
-                subtitle: PrivacyText('${d.address}:${d.port}', style: addressStyle, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: PrivacyText(
+                  '${d.address}:${d.port}',
+                  style: addressStyle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 trailing: _connectingDiscoveredId == d.deviceId
                     ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
                     : Icon(AppIcons.chevron_right_rounded, color: scheme.onSurfaceVariant),
@@ -574,7 +580,7 @@ class _MobileLinkPageState extends ConsumerState<MobileLinkPage> {
               key: const ValueKey('link-pair-submit'),
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(MobileSize.touchTarget),
-                shape: tokens.glass ? null : RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card)),
+                shape: tokens.layered ? null : RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card)),
               ),
               onPressed: connecting ? null : _pairManual,
               child: connecting
@@ -773,12 +779,7 @@ class _MobileLinkPageState extends ConsumerState<MobileLinkPage> {
                         tone: s.status == 'connected' ? scheme.primary : null,
                       ),
                 title: Text(s.title, overflow: TextOverflow.ellipsis),
-                subtitle: PrivacyText(
-                  s.targetLabel,
-                  style: addressStyle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                subtitle: PrivacyText(s.targetLabel, style: addressStyle, maxLines: 1, overflow: TextOverflow.ellipsis),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [

@@ -60,6 +60,7 @@ class AiModelPicker extends ConsumerStatefulWidget {
 class _AiModelPickerState extends ConsumerState<AiModelPicker> {
   final _anchor = GlobalKey();
   CancellationToken? _cancel;
+  var _open = false;
 
   @override
   void didUpdateWidget(AiModelPicker oldWidget) {
@@ -97,6 +98,7 @@ class _AiModelPickerState extends ConsumerState<AiModelPicker> {
               cancel: token,
             );
     final anchor = anchorOf(_anchor.currentContext!);
+    setState(() => _open = true);
     final selected = await showAnchoredPopup<String>(
       context: context,
       anchor: anchor,
@@ -104,8 +106,9 @@ class _AiModelPickerState extends ConsumerState<AiModelPicker> {
       maxHeight: WorkspaceSize.toolPanel,
       builder: (_) => _Models(load: load, value: value, cancel: cancel, footer: footer),
     );
-    if (mounted && !cancel.isCancelled && selected != null) {
-      widget.onChanged?.call(selected);
+    if (mounted) {
+      setState(() => _open = false);
+      if (!cancel.isCancelled && selected != null) widget.onChanged?.call(selected);
     }
     cancel.cancel();
     if (identical(_cancel, cancel)) _cancel = null;
@@ -116,64 +119,41 @@ class _AiModelPickerState extends ConsumerState<AiModelPicker> {
     final l = AppLocalizations.of(context);
     final enabled = widget.onChanged != null && (widget.loadRemote != null || widget.endpoint.trim().isNotEmpty);
     final label = widget.value.isEmpty ? l.aiConfigModel : widget.value;
-    final content = Row(
-      children: [
-        Icon(AppIcons.auto_awesome_outlined, size: 14),
-        const SizedBox(width: Space.xs),
-        Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
-        const SizedBox(width: Space.xs),
-        Icon(AppIcons.keyboard_arrow_down_rounded, size: 16),
-      ],
-    );
-    final button = widget.compact
-        ? TextButton(
-            key: _anchor,
-            style: TextButton.styleFrom(
-              minimumSize: const Size(0, WorkspaceSize.tabHeight),
-              padding: const EdgeInsets.symmetric(horizontal: Space.xs),
-              visualDensity: VisualDensity.standard,
-              alignment: Alignment.centerLeft,
-              foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            onPressed: enabled ? _show : null,
-            child: content,
-          )
-        : OutlinedButton(
-            key: _anchor,
-            style:
-                OutlinedButton.styleFrom(
-                  minimumSize: Size(0, AppFormField.height(context)),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: Space.xs),
-                  alignment: Alignment.centerLeft,
-                  textStyle: Theme.of(context).textTheme.bodyMedium,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.control)),
-                  visualDensity: VisualDensity.standard,
-                ).copyWith(
-                  foregroundColor: WidgetStateProperty.resolveWith(
-                    (states) => states.contains(WidgetState.disabled)
-                        ? BrandPalette.of(context).textMuted
-                        : Theme.of(context).colorScheme.onSurface,
-                  ),
-                  backgroundColor: WidgetStateProperty.resolveWith(
-                    (states) => AppFormField.fill(context, enabled: !states.contains(WidgetState.disabled)),
-                  ),
-                  side: WidgetStateProperty.resolveWith(
-                    (states) => AppFormField.border(
-                      context,
-                      enabled: !states.contains(WidgetState.disabled),
-                      focused: states.contains(WidgetState.focused),
-                      hovered: states.contains(WidgetState.hovered),
-                    ),
-                  ),
-                ),
-            onPressed: enabled ? _show : null,
-            child: content,
-          );
     if (!widget.compact) {
-      final field = Tooltip(message: label, child: button);
+      final field = Tooltip(
+        message: label,
+        child: AppFieldButton(
+          fieldKey: _anchor,
+          icon: AppIcons.auto_awesome_outlined,
+          text: widget.value.isEmpty ? null : widget.value,
+          hint: l.aiConfigModel,
+          open: _open,
+          onPressed: enabled ? _show : null,
+        ),
+      );
       return widget.label == null ? field : AppFormField(label: widget.label!, child: field);
     }
+    final button = TextButton(
+      key: _anchor,
+      style: TextButton.styleFrom(
+        minimumSize: const Size(0, WorkspaceSize.tabHeight),
+        padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+        visualDensity: VisualDensity.standard,
+        alignment: Alignment.centerLeft,
+        foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      onPressed: enabled ? _show : null,
+      child: Row(
+        children: [
+          Icon(AppIcons.auto_awesome_outlined, size: 14),
+          const SizedBox(width: Space.xs),
+          Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          const SizedBox(width: Space.xs),
+          Icon(AppIcons.keyboard_arrow_down_rounded, size: 16),
+        ],
+      ),
+    );
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,

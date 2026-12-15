@@ -211,10 +211,19 @@ ThemeData buildTheme(
   final focusRing = WidgetStateProperty.resolveWith<BorderSide?>(
     (s) => s.contains(WidgetState.focused) ? BorderSide(color: scheme.primary, width: 2) : null,
   );
-  OutlineInputBorder border(Color color, [double width = 1]) => OutlineInputBorder(
-    borderRadius: BorderRadius.circular(tokens.glass ? 14 : Radii.control),
-    borderSide: BorderSide(color: color, width: width),
-  );
+  final fieldRadius = BorderRadius.circular(tokens.glass ? 14 : Radii.control);
+  OutlineInputBorder border(Color color, {double width = 1, bool sunken = false, bool etched = false}) =>
+      layered && sunken
+      ? SunkenInputBorder(
+          borderRadius: fieldRadius,
+          borderSide: BorderSide(color: color, width: width),
+          ring: etched ? tokens.sunkenRing : null,
+          shade: tokens.sunkenShade,
+        )
+      : OutlineInputBorder(
+          borderRadius: fieldRadius,
+          borderSide: BorderSide(color: color, width: width),
+        );
   return ThemeData(
     colorScheme: scheme,
     fontFamily: fontFamily ?? AppFonts.ui,
@@ -314,12 +323,12 @@ ThemeData buildTheme(
       labelStyle: WidgetStateTextStyle.resolveWith(
         (states) => TextStyle(color: states.contains(WidgetState.disabled) ? palette.textMuted : null),
       ),
-      border: border(layered ? tokens.fieldBorder : scheme.outline),
-      enabledBorder: border(layered ? tokens.fieldBorder : scheme.outline),
+      border: border(layered ? tokens.fieldBorder : scheme.outline, sunken: true, etched: true),
+      enabledBorder: border(layered ? tokens.fieldBorder : scheme.outline, sunken: true, etched: true),
       disabledBorder: border(scheme.outlineVariant.withValues(alpha: .5)),
-      focusedBorder: border(scheme.primary, 1.5),
-      errorBorder: border(scheme.error),
-      focusedErrorBorder: border(scheme.error, 1.5),
+      focusedBorder: border(scheme.primary, width: 1.5, sunken: true),
+      errorBorder: border(scheme.error, sunken: true),
+      focusedErrorBorder: border(scheme.error, width: 1.5, sunken: true),
       prefixIconConstraints: const BoxConstraints(minWidth: 32, minHeight: 28),
       suffixIconConstraints: const BoxConstraints(minWidth: 32, minHeight: 28),
     ),

@@ -484,6 +484,53 @@ class RaisedSurface extends StatelessWidget {
   }
 }
 
+void _paintRing(Canvas canvas, Rect rect, double radius, List<Color> colors, {double strokeWidth = 1}) {
+  if (rect.isEmpty || colors.isEmpty) return;
+  final inset = rect.deflate(strokeWidth / 2);
+  if (inset.isEmpty) return;
+  final maxR = math.min(rect.width, rect.height) / 2;
+  final paint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = strokeWidth;
+  if (colors.every((color) => color == colors.first)) {
+    paint.color = colors.first;
+  } else {
+    paint.shader = _vertical(colors).createShader(inset);
+  }
+  canvas.drawRRect(
+    RRect.fromRectAndRadius(inset, Radius.circular(math.max(0, math.min(radius, maxR) - strokeWidth / 2))),
+    paint,
+  );
+}
+
+void _paintSunkenShade(Canvas canvas, Rect rect, BorderRadius borderRadius, Color? shade, double inset) {
+  if (shade == null || shade.a == 0 || rect.isEmpty) return;
+  final inner = borderRadius.toRRect(rect).deflate(inset);
+  if (inner.isEmpty) return;
+  final stop = (5 / rect.height).clamp(.05, .5);
+  final paint = Paint()
+    ..shader = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      stops: [0, stop],
+      colors: [shade, shade.withValues(alpha: 0)],
+    ).createShader(rect);
+  canvas.save();
+  canvas.clipRRect(inner);
+  canvas.drawRect(rect, paint);
+  canvas.restore();
+}
+
+List<Color>? _lerpRing(List<Color>? a, Color aFallback, List<Color>? b, Color bFallback, double t) {
+  if (a == null && b == null) return null;
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  final from = a ?? List.filled(b!.length, aFallback);
+  final to = b ?? List.filled(a!.length, bFallback);
+  if (from.length != to.length) return t < .5 ? a : b;
+  return [for (var i = 0; i < from.length; i++) Color.lerp(from[i], to[i], t)!];
+}
+
 class _Ring extends CustomPainter {
   const _Ring(this.colors, this.radius);
 
@@ -491,22 +538,129 @@ class _Ring extends CustomPainter {
   final double radius;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final rect = (Offset.zero & size).deflate(.5);
-    final maxR = math.min(size.width, size.height) / 2;
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    if (colors.every((color) => color == colors.first)) {
-      paint.color = colors.first;
-    } else {
-      paint.shader = _vertical(colors).createShader(rect);
-    }
-    canvas.drawRRect(RRect.fromRectAndRadius(rect, Radius.circular(math.max(0, math.min(radius, maxR) - .5))), paint);
-  }
+  void paint(Canvas canvas, Size size) => _paintRing(canvas, Offset.zero & size, radius, colors);
 
   @override
   bool shouldRepaint(_Ring old) => old.radius != radius || !listEquals(old.colors, colors);
+}
+
+/// Paints the sunken top inner shade and optional etched rim for non-text form controls.
+class SunkenRingPainter extends CustomPainter {
+  const SunkenRingPainter({required this.radius, this.ring, this.shade, this.inset = 1});
+
+  final double radius;
+  final List<Color>? ring;
+  final Color? shade;
+  final double inset;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    if (rect.isEmpty) return;
+    _paintSunkenShade(canvas, rect, BorderRadius.circular(radius), shade, inset);
+    if (ring case final colors?) _paintRing(canvas, rect, radius, colors);
+  }
+
+  @override
+  bool shouldRepaint(SunkenRingPainter old) =>
+      old.radius != radius || old.inset != inset || old.shade != shade || !listEquals(old.ring, ring);
+}
+
+/// An [OutlineInputBorder] that adds a sunken top shade and optional etched vertical rim in layered styles.
+class SunkenInputBorder extends OutlineInputBorder {
+  const SunkenInputBorder({super.borderSide, super.borderRadius, super.gapPadding, this.ring, this.shade});
+
+  final List<Color>? ring;
+  final Color? shade;
+
+  @override
+  SunkenInputBorder copyWith({
+    BorderSide? borderSide,
+    BorderRadius? borderRadius,
+    double? gapPadding,
+    List<Color>? ring,
+    Color? shade,
+  }) => SunkenInputBorder(
+    borderSide: borderSide ?? this.borderSide,
+    borderRadius: borderRadius ?? this.borderRadius,
+    gapPadding: gapPadding ?? this.gapPadding,
+    ring: ring ?? this.ring,
+    shade: shade ?? this.shade,
+  );
+
+  @override
+  SunkenInputBorder scale(double t) => SunkenInputBorder(
+    borderSide: borderSide.scale(t),
+    borderRadius: borderRadius * t,
+    gapPadding: gapPadding * t,
+    ring: ring,
+    shade: shade,
+  );
+
+  @override
+  ShapeBorder? lerpFrom(ShapeBorder? a, double t) {
+    if (a is OutlineInputBorder) {
+      final aRing = a is SunkenInputBorder ? a.ring : null;
+      final aShade = a is SunkenInputBorder ? a.shade : null;
+      return SunkenInputBorder(
+        borderSide: BorderSide.lerp(a.borderSide, borderSide, t),
+        borderRadius: BorderRadius.lerp(a.borderRadius, borderRadius, t)!,
+        gapPadding: a.gapPadding + (gapPadding - a.gapPadding) * t,
+        ring: _lerpRing(aRing, a.borderSide.color, ring, borderSide.color, t),
+        shade: Color.lerp(aShade, shade, t),
+      );
+    }
+    return super.lerpFrom(a, t);
+  }
+
+  @override
+  ShapeBorder? lerpTo(ShapeBorder? b, double t) {
+    if (b is SunkenInputBorder) return b.lerpFrom(this, t);
+    if (b is OutlineInputBorder) {
+      return SunkenInputBorder(
+        borderSide: BorderSide.lerp(borderSide, b.borderSide, t),
+        borderRadius: BorderRadius.lerp(borderRadius, b.borderRadius, t)!,
+        gapPadding: gapPadding + (b.gapPadding - gapPadding) * t,
+        ring: _lerpRing(ring, borderSide.color, null, b.borderSide.color, t),
+        shade: Color.lerp(shade, null, t),
+      );
+    }
+    return super.lerpTo(b, t);
+  }
+
+  @override
+  void paint(
+    Canvas canvas,
+    Rect rect, {
+    double? gapStart,
+    double gapExtent = 0.0,
+    double gapPercentage = 0.0,
+    TextDirection? textDirection,
+  }) {
+    if (rect.isEmpty) return;
+    final resolved = borderRadius.resolve(textDirection);
+    _paintSunkenShade(canvas, rect, resolved, shade, borderSide.width);
+    if (ring case final colors? when gapExtent == 0.0) {
+      _paintRing(canvas, rect, resolved.topLeft.x, colors, strokeWidth: borderSide.width);
+      return;
+    }
+    super.paint(
+      canvas,
+      rect,
+      gapStart: gapStart,
+      gapExtent: gapExtent,
+      gapPercentage: gapPercentage,
+      textDirection: textDirection,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SunkenInputBorder && super == other && listEquals(other.ring, ring) && other.shade == shade;
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, ring == null ? null : Object.hashAll(ring!), shade);
 }
 
 /// Paint behind the ink without taking a pixel from the row's content or hit area.

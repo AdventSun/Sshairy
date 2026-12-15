@@ -134,16 +134,12 @@ class _ShortcutFieldState extends State<ShortcutField> {
               onExit: (_) => setState(() => _hovered = false),
               child: GestureDetector(
                 onTap: _begin,
-                child: AnimatedContainer(
-                  duration: Motion.of(context, Motion.quick),
+                child: AppFieldSurface(
+                  focused: focused,
+                  hovered: _hovered,
                   height: AppFormField.height(context),
-                  constraints: const BoxConstraints(minWidth: 180),
+                  minWidth: 180,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: AppFormField.fill(context),
-                    borderRadius: BorderRadius.circular(Radii.control),
-                    border: Border.fromBorderSide(AppFormField.border(context, focused: focused, hovered: _hovered)),
-                  ),
                   alignment: Alignment.centerLeft,
                   child: Text(
                     _recording ? l.shortcutPress : binding?.label() ?? l.shortcutUnset,
