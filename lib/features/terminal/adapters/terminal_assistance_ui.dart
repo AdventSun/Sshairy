@@ -18,7 +18,8 @@ extension _AssistancePane on _TerminalPaneState {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return null;
     if (!_terminalCompositionReady) return null;
     final keys = HardwareKeyboard.instance;
-    final modifier = defaultTargetPlatform == TargetPlatform.macOS ? keys.isMetaPressed : keys.isControlPressed;
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    final modifier = mac ? keys.isMetaPressed : keys.isControlPressed;
     if (AppShortcuts.matches(ref.read(settingsProvider).shortcuts, AppShortcutAction.commandHistory, event)) {
       _showHistory();
       return KeyEventResult.handled;
@@ -39,8 +40,12 @@ extension _AssistancePane on _TerminalPaneState {
       _scheduleAi();
       return KeyEventResult.handled;
     }
-    // Ctrl+Right (Cmd+Right on macOS) takes one word of the ghost text; without ghost text it stays the shell's.
-    if (modifier && !keys.isShiftPressed && !keys.isAltPressed && event.logicalKey == LogicalKeyboardKey.arrowRight) {
+    // Use Ctrl+Cmd+Right on macOS so Cmd+Right always moves to the end of the line.
+    final wordModifier = keys.isControlPressed && (!mac || keys.isMetaPressed);
+    if (wordModifier &&
+        !keys.isShiftPressed &&
+        !keys.isAltPressed &&
+        event.logicalKey == LogicalKeyboardKey.arrowRight) {
       if (_ghost case final ghost? when !_popupAvailable(state) || !_candidateMode) {
         unawaited(_acceptGhostWord(ghost));
         return KeyEventResult.handled;

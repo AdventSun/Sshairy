@@ -1,8 +1,37 @@
 part of 'terminal_session.dart';
 
+/// Apply Mac editing keys after app shortcuts, leaving full-screen apps and extended keyboard protocols in control.
+class _MacCursorInput implements TerminalInputHandler {
+  const _MacCursorInput();
+
+  @override
+  String? call(TerminalKeyboardEvent event) {
+    final horizontal = event.key == TerminalKey.arrowLeft || event.key == TerminalKey.arrowRight;
+    if (horizontal &&
+        !event.shift &&
+        !event.ctrl &&
+        !event.altBuffer &&
+        event.state.kittyKeyboardMode == 0 &&
+        event.state.modifyOtherKeysMode == 0) {
+      if (event.alt && !event.superKey) {
+        // Use xterm2's Option+arrow word bindings without changing how other Option keys type text.
+        event = event.copyWith(platform: TerminalTargetPlatform.macos);
+      } else if (event.superKey && !event.alt) {
+        // Readline and ZLE use Ctrl+A and Ctrl+E for the beginning and end of the line.
+        final key = event.key == TerminalKey.arrowLeft ? TerminalKey.keyA : TerminalKey.keyE;
+        event = event.copyWith(key: key, ctrl: true, superKey: false);
+      }
+    }
+    return defaultInputHandler(event);
+  }
+}
+
 /// Track destructive screen changes even when a TUI enters and leaves within one output chunk.
 class _HistoryTerminal extends Terminal {
-  _HistoryTerminal({required super.maxLines});
+  _HistoryTerminal({required super.maxLines})
+    : super(
+        inputHandler: defaultTargetPlatform == TargetPlatform.macOS ? const _MacCursorInput() : defaultInputHandler,
+      );
   var resultMutation = 0, cursorMutation = 0;
   void Function()? onResultStart;
 
