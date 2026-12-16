@@ -35,6 +35,8 @@ Type what you want at the prompt and click the Airy icon. Airy reads the logs, f
 
 A misspelled unit fails, and a fix icon appears at the next prompt. One click explains the mistake and fills in the corrected command. Pause mid-command, and ghost text completes the line; → accepts it.
 
+At a shell prompt on macOS, use `⌥←` and `⌥→` to move by word, or `⌘←` and `⌘→` to jump to the start and end of the line. Press `⌃⌘→` to accept just the next word of a suggestion.
+
 <img src="media/case-fix.gif" alt="A failed systemctl restart gets a fix icon, Airy fills in the corrected command, then AI ghost text completes the next command after the cursor." width="100%">
 
 ### Approve from your phone

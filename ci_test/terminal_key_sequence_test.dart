@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -44,6 +45,49 @@ class _Files implements ZModemFiles {
   Future<String?> saveLocation(String suggestedName) async => null;
   @override
   Future<List<ZModemUpload>> pickUploads() async => const [];
+}
+
+Future<_Channel> _mountTerminal(WidgetTester tester) async {
+  final dir = Directory.systemTemp.createTempSync('sshairy-cursor-');
+  final channel = _Channel();
+  final session = TerminalSession.remote(
+    const SessionId('cursor'),
+    const LinkTerminalTarget(
+      peerId: 'peer',
+      peerName: 'Peer',
+      remoteId: 'remote',
+      title: 'Shell',
+      targetLabel: 'Shell',
+      kind: LinkTerminalKind.mirror,
+    ),
+    (_, _) async => channel,
+  );
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    session.dispose();
+    dir.deleteSync(recursive: true);
+  });
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [dataDirProvider.overrideWithValue(dir.path)],
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(body: TerminalPane(session, active: true)),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump(Duration.zero);
+  expect(session.status, SessionStatus.connected);
+  return channel;
+}
+
+Future<void> _feed(WidgetTester tester, _Channel channel, String text) async {
+  channel.emit(utf8.encode(text));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 20));
+  await tester.pump();
 }
 
 void main() {
@@ -90,6 +134,79 @@ void main() {
       expect(() => decodeKeySequence('a' * 65537), throwsA(isA<KeySequenceFormatException>()));
     });
   });
+
+  testWidgets('desktop cursor keys send platform-specific word and line movements', (tester) async {
+    final channel = await _mountTerminal(tester);
+    const left = LogicalKeyboardKey.arrowLeft, right = LogicalKeyboardKey.arrowRight;
+    await tester.sendKeyEvent(left);
+    await tester.sendKeyEvent(right);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyDownEvent(left);
+    await tester.sendKeyRepeatEvent(left);
+    await tester.sendKeyUpEvent(left);
+    await tester.sendKeyEvent(right);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(left);
+    await tester.sendKeyEvent(right);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    expect(channel.writes.map(utf8.decode), [
+      '\x1b[D',
+      '\x1b[C',
+      if (mac) ...[
+        '\x1bb',
+        '\x1bb',
+        '\x1bf',
+        '\x01',
+        '\x05',
+      ] else ...[
+        '\x1b[1;3D',
+        '\x1b[1;3D',
+        '\x1b[1;3C',
+        '\x1b[D',
+        '\x1b[C',
+      ],
+    ]);
+  }, variant: TargetPlatformVariant.desktop());
+
+  testWidgets('macOS leaves alternate screen and Kitty key sequences to the application', (tester) async {
+    final channel = await _mountTerminal(tester);
+    await _feed(tester, channel, '\x1b[?1049h\x1b[?1h');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await _feed(tester, channel, '\x1b[?1049l\x1b[?1l\x1b[>3u');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    expect(channel.writes.map(utf8.decode), ['\x1bOD', '\x1b[1;3C', '\x1b[C', '\x1b[1;9:3C']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('macOS Cmd+Right goes to the line end even with a history suggestion', (tester) async {
+    final channel = await _mountTerminal(tester);
+    await _feed(tester, channel, r'$ echo one two');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    channel.writes.clear();
+    await _feed(tester, channel, '\r\n\$ echo');
+    final ghost = find.byKey(const ValueKey('terminal-ai-ghost'));
+    expect(ghost, findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    expect(channel.writes, [
+      [5],
+    ]);
+    await _feed(tester, channel, '\r\x1b[K\$ echo');
+    expect(ghost, findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    expect(channel.writes.map(utf8.decode), ['\x05', ' one']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('wrapped readline redraw before the first line feed preserves only the command output', (tester) async {
     final channel = _Channel();
