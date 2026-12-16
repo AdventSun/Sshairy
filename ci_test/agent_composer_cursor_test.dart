@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -51,6 +52,30 @@ Future<TextEditingController> _open(WidgetTester tester, String text) async {
 
 void main() {
   final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+
+  testWidgets('Airy paints the caret at the same position it edits after a click and arrow keys', (tester) async {
+    final controller = await _open(tester, 'one two');
+    final field = find.descendant(of: _goal, matching: find.byType(EditableText));
+    final render = tester.state<EditableTextState>(field).renderEditable;
+    Offset caret(int index) => render.localToGlobal(render.getLocalRectForCaret(TextPosition(offset: index)).center);
+
+    final end = caret(7);
+    final middle = caret(4);
+    expect(middle.dx, lessThan(end.dx));
+    await tester.tapAt(middle, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    expect(controller.selection.extentOffset, 4);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(render.selection, controller.selection);
+    expect(render.selection!.extentOffset, 3);
+    expect(caret(3).dx, lessThan(middle.dx));
+    expect(render.getPositionForPoint(caret(3)).offset, 3);
+    expect(render.getBoxesForSelection(const TextSelection(baseOffset: 1, extentOffset: 3)), isNotEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(caret(render.selection!.extentOffset), middle);
+  }, variant: mac);
 
   testWidgets('Airy handles macOS horizontal keys and repeats without a native selector', (tester) async {
     final controller = await _open(tester, 'asdasaf');
