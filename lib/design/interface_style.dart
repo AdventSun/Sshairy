@@ -213,15 +213,19 @@ class GlassRimPainter extends CustomPainter {
     final bounds = Offset.zero & size;
     final clipRRect = RRect.fromRectAndRadius(bounds, Radius.circular(r));
 
-    // Fade concentric strokes away from the rim without a backdrop-sized clip or blurred masks.
+    // Fade concentric strokes smoothly away from the rim without a backdrop-sized clip or blurred masks.
     final edge = Paint()..style = PaintingStyle.stroke;
     for (final shadow in outerShadows) {
-      for (var i = 1; i <= 4; i++) {
-        final width = shadow.blurRadius * i * .16;
+      const steps = 6;
+      for (var i = 1; i <= steps; i++) {
+        final fraction = i / steps;
+        final falloff = 1 - fraction;
+        final width = shadow.blurRadius * fraction * .55;
         edge
           ..strokeWidth = width
-          ..color = shadow.color.withValues(alpha: shadow.color.a * (5 - i) * .05);
-        canvas.drawRRect(clipRRect.inflate(width / 2), edge);
+          ..color = shadow.color.withValues(alpha: shadow.color.a * falloff * falloff * .09);
+        final shifted = shadow.offset == Offset.zero ? clipRRect : clipRRect.shift(shadow.offset * (fraction * .35));
+        canvas.drawRRect(shifted.inflate(width / 2), edge);
       }
     }
     if (meniscus.a > 0 && maxR > 3) {

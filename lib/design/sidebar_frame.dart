@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import 'theme.dart';
 
 /// A panel to the left of the page it shares a row with, such as the server monitor (docs/UI.md). Its
-/// divider resizes it the way the navigation and dock panels resize: a guide while dragging, committed on release;
-/// double-click restores the default; arrow keys and semantic increase/decrease step it.
+/// divider resizes live while dragging and commits on release; when [onClose] is provided, dragging past
+/// halfway between [WorkspaceSize.monitorMin] and closed collapses the panel (pulling back past the minimum
+/// before release expands it again). Double-click restores the default; arrow keys and semantic
+/// increase/decrease step it.
 ///
 /// The page keeps [WorkspaceSize.terminalMin]. A stored [width] that no longer fits is shown smaller and is not
 /// rewritten, so it comes back with the window. When the frame itself is narrower than the panel plus
@@ -57,11 +59,11 @@ class SidebarFrame extends StatefulWidget {
 
 class _SidebarFrameState extends State<SidebarFrame> with SingleTickerProviderStateMixin, PanelPresence {
   final _focus = FocusNode();
+  final _drag = PanelDragResize();
   // Keeps the sidebar subtree alive if resizing flips between docked and overlay while it is open.
   final _sidebarKey = GlobalKey();
   // Pointer focus keeps the arrow keys working without leaving the divider highlighted after the drag.
   var _pointerFocus = false;
-  double? _guide;
   Widget? _leaving;
 
   @override
@@ -70,15 +72,16 @@ class _SidebarFrameState extends State<SidebarFrame> with SingleTickerProviderSt
   @override
   void didUpdateWidget(SidebarFrame old) {
     super.didUpdateWidget(old);
-    // A drag cannot finish on a divider that is gone.
-    if (widget.sidebar == null) _guide = null;
     if ((widget.sidebar == null) == (old.sidebar == null)) return;
+    // A drag cannot continue when visibility changes externally.
+    _drag.cancel();
     if (widget.sidebar == null) _leaving = old.sidebar;
     showPanel(widget.sidebar != null);
   }
 
   @override
   void dispose() {
+    _drag.dispose();
     _focus.dispose();
     super.dispose();
   }
@@ -90,7 +93,8 @@ class _SidebarFrameState extends State<SidebarFrame> with SingleTickerProviderSt
       final available = constraints.maxWidth;
       final fitted = SidebarFrame.clampWidth(widget.width, available);
       final overlay = available < fitted + WorkspaceSize.divider + WorkspaceSize.terminalMin;
-      final width = overlay ? min(fitted, max(0.0, available - WorkspaceSize.divider)) : fitted;
+      final baseWidth = overlay ? min(fitted, max(0.0, available - WorkspaceSize.divider)) : fitted;
+      final width = _drag.extent ?? baseWidth;
       final sidebar = widget.sidebar;
       final visible = sidebar ?? (shown ? _leaving : null);
       final room = overlay ? 0.0 : width + WorkspaceSize.divider;
@@ -98,7 +102,7 @@ class _SidebarFrameState extends State<SidebarFrame> with SingleTickerProviderSt
       double clamp(double w) => SidebarFrame.clampWidth(w, available);
       void resize(double w) {
         final next = clamp(w);
-        if (next != width) widget.onResize(next);
+        if (next != baseWidth) widget.onResize(next);
       }
 
       final content = visible == null
@@ -112,7 +116,7 @@ class _SidebarFrameState extends State<SidebarFrame> with SingleTickerProviderSt
                     child: Material(
                       type: overlay ? MaterialType.canvas : MaterialType.transparency,
                       color: overlay ? scheme.surface : Colors.transparent,
-                      child: visible,
+                      child: PanelContentFade(presence: panelProgress, child: visible),
                     ),
                   ),
                   const VerticalDivider(width: WorkspaceSize.divider),
@@ -142,7 +146,7 @@ class _SidebarFrameState extends State<SidebarFrame> with SingleTickerProviderSt
               bottom: 0,
               width: width + WorkspaceSize.divider,
               child: IgnorePointer(
-                ignoring: sidebar == null,
+                ignoring: sidebar == null || _drag.collapsed,
                 child: PanelSlide(
                   presence: panelProgress,
                   from: AxisDirection.left,
@@ -155,11 +159,12 @@ class _SidebarFrameState extends State<SidebarFrame> with SingleTickerProviderSt
                 ),
               ),
             ),
-          if (sidebar != null && settled)
+          if (_drag.active || (sidebar != null && settled))
             Positioned(
+              key: const ValueKey('sidebar-resize-handle'),
               top: 0,
               bottom: 0,
-              left: width + WorkspaceSize.divider / 2 - grab / 2,
+              left: _drag.collapsed ? 0 : width + WorkspaceSize.divider / 2 - grab / 2,
               width: grab,
               child: Semantics(
                 label: widget.resizeLabel,
@@ -193,32 +198,40 @@ class _SidebarFrameState extends State<SidebarFrame> with SingleTickerProviderSt
                       },
                       onDoubleTap: () => resize(WorkspaceSize.monitor),
                       onPanStart: (_) {
-                        setState(() => _pointerFocus = true);
+                        setState(() {
+                          _pointerFocus = true;
+                          _drag.start(width);
+                        });
                         _focus.requestFocus();
-                        setState(() => _guide = width);
                       },
-                      onPanUpdate: (d) => setState(() => _guide = clamp(_guide! + d.delta.dx)),
+                      onPanUpdate: (d) => setState(() {
+                        final transition = _drag.update(
+                          delta: d.delta.dx,
+                          min: WorkspaceSize.monitorMin,
+                          max: SidebarFrame.maxWidth(available),
+                          canCollapse: widget.onClose != null,
+                        );
+                        if (transition != null) showPanel(transition, drag: true);
+                      }),
                       onPanEnd: (_) {
-                        final next = _guide!;
-                        setState(() => _guide = null);
-                        resize(next);
+                        final result = _drag.end();
+                        setState(() {});
+                        if (result.collapsed) {
+                          widget.onClose?.call();
+                        } else {
+                          resize(result.extent);
+                        }
                       },
-                      onPanCancel: () => setState(() => _guide = null),
-                      child: _guide != null || (_focus.hasFocus && !_pointerFocus)
+                      onPanCancel: () => setState(() {
+                        if (_drag.cancel()) showPanel(true, drag: true);
+                      }),
+                      child: (_drag.active && !_drag.collapsed) || (_focus.hasFocus && !_pointerFocus)
                           ? ColoredBox(color: scheme.primary.withValues(alpha: .3))
                           : const SizedBox.expand(),
                     ),
                   ),
                 ),
               ),
-            ),
-          if (sidebar != null && _guide != null)
-            Positioned(
-              top: 0,
-              bottom: 0,
-              left: _guide,
-              width: 2,
-              child: IgnorePointer(child: ColoredBox(color: scheme.primary)),
             ),
         ],
       );

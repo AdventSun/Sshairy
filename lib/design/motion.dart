@@ -29,11 +29,15 @@ class MotionScope extends InheritedWidget {
 /// expensive raster frames on Impeller; a repaint boundary alone does not avoid that work.
 abstract final class Motion {
   static const quick = Duration(milliseconds: 120), normal = Duration(milliseconds: 180);
-  static const panel = Duration(milliseconds: 220), page = Duration(milliseconds: 200);
+  static const panel = Duration(milliseconds: 260), panelDrag = Duration(milliseconds: 220);
+  static const page = Duration(milliseconds: 200);
 
   /// What arrives decelerates into place; what leaves starts at once and accelerates away. A curve played in reverse
   /// is mirrored in time, so leaving with [enter] would hang still before it moves.
   static const enter = Curves.easeOutCubic, exit = Curves.easeInCubic;
+
+  /// Smooth deceleration for collapsible panels; used symmetrically so mid-flight reversal never jumps.
+  static const panelCurve = Cubic(0.32, 0.72, 0, 1);
 
   /// Something already on screen moving or resizing.
   static const move = Curves.easeInOutCubic;
@@ -93,6 +97,8 @@ class MotionTracker {
   var _on = false;
 
   void status(AnimationStatus status) => _set(status.isAnimating);
+
+  void setActive(bool active) => _set(active);
 
   void _set(bool on) {
     if (on == _on) return;
@@ -505,7 +511,7 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
 
   void _status(AnimationStatus status) {
     _tracker.status(status);
-    if (status.isDismissed && mounted) setState(() {});
+    if ((status.isDismissed || status.isCompleted) && mounted) setState(() {});
   }
 
   @override
@@ -524,7 +530,13 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
 
   void _run() {
     _controller.duration = Motion.of(context, widget.duration);
-    widget.open ? _controller.forward() : _controller.reverse();
+    if (widget.open) {
+      _controller.forward();
+    } else {
+      // Re-enable clipping before collapsing so the shrinking child does not spill out.
+      if (_controller.isCompleted && mounted) setState(() {});
+      _controller.reverse();
+    }
   }
 
   @override
@@ -539,11 +551,24 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     if (!widget.open && _controller.isDismissed) return const SizedBox.shrink();
-    return SizeTransition(
-      sizeFactor: _size,
-      axis: widget.axis,
-      alignment: AlignmentDirectional.topStart,
-      child: FadeTransition(opacity: _fade, child: widget.child),
+    // Clip only while animating so settled children (e.g. raised tabs) never get their outer shadows sliced off.
+    final clipping = !_controller.isCompleted;
+    final horizontal = widget.axis == Axis.horizontal;
+    return ClipRect(
+      clipBehavior: clipping ? Clip.hardEdge : Clip.none,
+      child: AnimatedBuilder(
+        animation: _size,
+        child: FadeTransition(opacity: _fade, child: widget.child),
+        builder: (context, child) {
+          final factor = math.max(_size.value, 0.0);
+          return Align(
+            alignment: AlignmentDirectional.topStart,
+            widthFactor: horizontal ? factor : null,
+            heightFactor: horizontal ? null : factor,
+            child: child,
+          );
+        },
+      ),
     );
   }
 }
@@ -660,7 +685,7 @@ class _PageVisibilityState extends State<PageVisibility> with SingleTickerProvid
 mixin PanelPresence<T extends StatefulWidget> on State<T>, SingleTickerProviderStateMixin<T> {
   late final presence = AnimationController(vsync: this, duration: Motion.panel, value: initiallyOpen ? 1 : 0)
     ..addStatusListener(_presenceStatus);
-  late final panelProgress = Motion.curve(presence);
+  late final panelProgress = CurvedAnimation(parent: presence, curve: Motion.panelCurve);
   final _presenceTracker = MotionTracker();
 
   bool get initiallyOpen;
@@ -676,8 +701,10 @@ mixin PanelPresence<T extends StatefulWidget> on State<T>, SingleTickerProviderS
     if (mounted) setState(() {});
   }
 
-  void showPanel(bool open) {
-    presence.duration = Motion.of(context, Motion.panel);
+  void showPanel(bool open, {bool drag = false}) {
+    if (open && (presence.isCompleted || presence.status == AnimationStatus.forward)) return;
+    if (!open && (presence.isDismissed || presence.status == AnimationStatus.reverse)) return;
+    presence.duration = Motion.of(context, drag ? Motion.panelDrag : Motion.panel);
     open ? presence.forward() : presence.reverse();
   }
 
@@ -688,6 +715,103 @@ mixin PanelPresence<T extends StatefulWidget> on State<T>, SingleTickerProviderS
     presence.dispose();
     super.dispose();
   }
+}
+
+/// Tracks a continuous resize-and-collapse drag gesture for collapsible panels (docs/UI.md).
+///
+/// Inside `[min, max]`, [extent] follows the pointer directly. Below `min`, [extent] stays locked at `min` until
+/// the pointer crosses halfway to `closed`, at which point [collapsed] becomes true; pulling back to `min` before
+/// release re-expands seamlessly. Active drags report to [motionActivity] so terminal character grids freeze until
+/// release instead of resizing the PTY on every pointer move.
+class PanelDragResize {
+  final _tracker = MotionTracker();
+  var _active = false;
+  var _collapsed = false;
+  var _raw = 0.0;
+  double? _extent;
+
+  bool get active => _active;
+  bool get collapsed => _collapsed;
+  double? get extent => _extent;
+
+  void start(double currentExtent) {
+    _active = true;
+    _collapsed = false;
+    _raw = currentExtent;
+    _extent = currentExtent;
+    _tracker.setActive(true);
+  }
+
+  /// Advances the drag by [delta] (positive grows the panel, negative shrinks it).
+  /// Returns `false` when crossing into collapse, `true` when pulling back into expand, or `null` otherwise.
+  bool? update({
+    required double delta,
+    required double min,
+    required double max,
+    double closed = 0,
+    required bool canCollapse,
+  }) {
+    if (!_active) return null;
+    final hi = math.max(min, max);
+    _raw = (_raw + delta).clamp(closed, hi).toDouble();
+    final threshold = closed + (min - closed) / 2;
+    if (!_collapsed) {
+      if (canCollapse && _raw <= threshold) {
+        _collapsed = true;
+        _extent = min;
+        return false;
+      }
+      _extent = _raw.clamp(min, hi).toDouble();
+      return null;
+    }
+    if (_raw >= min) {
+      _collapsed = false;
+      _extent = _raw.clamp(min, hi).toDouble();
+      return true;
+    }
+    return null;
+  }
+
+  ({bool collapsed, double extent}) end() {
+    final result = (collapsed: _collapsed, extent: _extent ?? _raw);
+    _reset();
+    return result;
+  }
+
+  /// Cancels the drag and returns whether the panel had been collapsed during it.
+  bool cancel() {
+    final wasCollapsed = _collapsed;
+    _reset();
+    return wasCollapsed;
+  }
+
+  void _reset() {
+    _active = false;
+    _collapsed = false;
+    _extent = null;
+    _tracker.setActive(false);
+  }
+
+  void dispose() => _tracker.dispose();
+}
+
+/// Fades panel content out ahead of the panel's slide-out while keeping the panel surface solid, skipping the
+/// opacity layer completely at rest.
+class PanelContentFade extends StatelessWidget {
+  const PanelContentFade({super.key, required this.presence, required this.child});
+
+  final Animation<double> presence;
+  final Widget child;
+
+  static const _leadOut = .35;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: presence,
+    child: child,
+    builder: (context, child) =>
+        Opacity(opacity: ((presence.value - _leadOut) / (1 - _leadOut)).clamp(0.0, 1.0), child: child),
+  );
 }
 
 /// The main area's boundary follows the adjacent panel. Ordinary interface content lays out continuously;

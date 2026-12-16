@@ -503,7 +503,11 @@ class _MobileTerminalScreenState extends ConsumerState<MobileTerminalScreen> {
                   },
                 ),
                 closing(TabCloseScope.left, popParent ? l.closeAbove : l.closeTabsLeft, AppIcons.vertical_align_top),
-                closing(TabCloseScope.right, popParent ? l.closeBelow : l.closeTabsRight, AppIcons.vertical_align_bottom),
+                closing(
+                  TabCloseScope.right,
+                  popParent ? l.closeBelow : l.closeTabsRight,
+                  AppIcons.vertical_align_bottom,
+                ),
                 closing(TabCloseScope.others, l.closeOtherTabs, AppIcons.tab_unselected),
               ],
             ),
@@ -1184,6 +1188,8 @@ class _MobileTerminalScreenState extends ConsumerState<MobileTerminalScreen> {
                     key: const ValueKey('tablet-monitor-frame'),
                     width: monitorWidth,
                     onResize: (width) => ref.read(settingsProvider.notifier).set(SettingKeys.monitorWidth, width),
+                    onClose: () => setState(() => _monitorOpen = false),
+                    closeLabel: l.closePane,
                     resizeLabel: l.resizeMonitor,
                     sidebar: showMonitor
                         ? ColoredBox(
@@ -1329,7 +1335,13 @@ class _TabletTabChip extends StatelessWidget {
                   borderRadius: BorderRadius.circular(radius),
                   border: Border.all(color: selected ? scheme.outlineVariant : Colors.transparent),
                   boxShadow: selected
-                      ? [BoxShadow(color: scheme.shadow.withValues(alpha: .06), blurRadius: 4, offset: const Offset(0, 1))]
+                      ? [
+                          BoxShadow(
+                            color: scheme.shadow.withValues(alpha: .06),
+                            blurRadius: 4,
+                            offset: const Offset(0, 1),
+                          ),
+                        ]
                       : null,
                 ),
                 child: inner,

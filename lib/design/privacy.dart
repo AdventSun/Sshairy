@@ -59,8 +59,11 @@ class PrivacyEyeButton extends StatelessWidget {
   }
 }
 
-/// Paints a soft, borderless, unrounded feathered mosaic haze over [rect] so masked spans
-/// dissolve organically into the background without per-cell GPU blur passes.
+const _frostedCloudBlur = MaskFilter.blur(BlurStyle.normal, 4.0);
+const _frostedGrainBlur = MaskFilter.blur(BlurStyle.normal, 2.2);
+
+/// Paints a soft, borderless, unrounded frosted-glass mosaic haze over [rect] that completely
+/// obscures underlying characters while keeping GPU cost O(1) via constant-sigma blur passes.
 void _paintFeatheredMosaic(
   Canvas canvas,
   Rect rect, {
@@ -73,67 +76,63 @@ void _paintFeatheredMosaic(
 }) {
   if (progress <= 0.01 || rect.width < 1 || rect.height < 1) return;
 
-  final vInset = rect.height * 0.14;
+  final vInset = rect.height * 0.12;
   final band = Rect.fromLTRB(rect.left, rect.top + vInset, rect.right, rect.bottom - vInset);
   if (band.height < 1 || band.width < 1) return;
 
-  // 1. Borderless feathered atmospheric veil (nested horizontal-fade bands; zero MaskFilter.blur).
-  final outer = band.inflate(2.2);
-  final outerEdge = (math.min(8.0, outer.width * 0.3) / outer.width).clamp(0.06, 0.38);
-  final innerEdge = (math.min(6.0, band.width * 0.25) / band.width).clamp(0.05, 0.35);
-  final veilAlpha = (dark ? 0.30 : 0.24) * progress;
-
-  final outerVeil = Paint()
+  // 1. Opaque-cored Gaussian-blurred frosted cloud (1 constant-sigma blur draw; hides anything beneath).
+  final edgeFrac = (math.min(6.0, band.width * 0.22) / band.width).clamp(0.04, 0.30);
+  final coreAlpha = (dark ? 0.90 : 0.94) * progress;
+  final edgeAlpha = (dark ? 0.42 : 0.46) * progress;
+  final cloudPaint = Paint()
     ..shader = LinearGradient(
       colors: [
-        veilColor.withValues(alpha: 0.0),
-        veilColor.withValues(alpha: veilAlpha * 0.42),
-        veilColor.withValues(alpha: veilAlpha * 0.42),
-        veilColor.withValues(alpha: 0.0),
+        veilColor.withValues(alpha: edgeAlpha),
+        veilColor.withValues(alpha: coreAlpha),
+        veilColor.withValues(alpha: coreAlpha),
+        veilColor.withValues(alpha: edgeAlpha),
       ],
-      stops: [0.0, outerEdge, 1.0 - outerEdge, 1.0],
-    ).createShader(outer);
-  canvas.drawRect(outer, outerVeil);
+      stops: [0.0, edgeFrac, 1.0 - edgeFrac, 1.0],
+    ).createShader(band)
+    ..maskFilter = _frostedCloudBlur;
+  canvas.drawRect(band, cloudPaint);
 
-  final innerVeil = Paint()
-    ..shader = LinearGradient(
-      colors: [
-        veilColor.withValues(alpha: 0.0),
-        veilColor.withValues(alpha: veilAlpha * 0.85),
-        veilColor.withValues(alpha: veilAlpha * 0.85),
-        veilColor.withValues(alpha: 0.0),
-      ],
-      stops: [0.0, innerEdge, 1.0 - innerEdge, 1.0],
-    ).createShader(band);
-  canvas.drawRect(band, innerVeil);
-
-  // 2. Soft dappled mosaic bands drawn as multi-stop gradients (O(1) draw calls, no per-cell blur).
+  // 2. Blurred frosted bokeh / mosaic strips (2-3 constant-sigma blur draws instead of per-cell loops).
   final rows = band.height >= 9.0 ? 3 : 2;
   final rowHeight = band.height / rows;
-  final stopsCount = (band.width / 10.0).round().clamp(5, 18);
-  final stripPaint = Paint()..style = PaintingStyle.fill;
+  final stopsCount = (band.width / 8.0).round().clamp(5, 22);
+  final stripPaint = Paint()
+    ..style = PaintingStyle.fill
+    ..maskFilter = _frostedGrainBlur;
 
   for (var row = 0; row < rows; row++) {
-    final top = band.top + row * rowHeight - (row > 0 ? 0.6 : 0.0);
-    final bottom = band.top + (row + 1) * rowHeight + (row < rows - 1 ? 0.6 : 0.0);
+    final top = band.top + row * rowHeight - (row > 0 ? 0.8 : 0.0);
+    final bottom = band.top + (row + 1) * rowHeight + (row < rows - 1 ? 0.8 : 0.0);
     final strip = Rect.fromLTRB(band.left, top, band.right, bottom);
-    final vFade = rows == 3 && row == 1 ? 1.0 : 0.58;
+    final vFade = rows == 3 && row == 1 ? 1.0 : 0.68;
 
     final colors = <Color>[baseColor.withValues(alpha: 0.0)];
     final stops = <double>[0.0];
     for (var i = 1; i < stopsCount - 1; i++) {
       final t = i / (stopsCount - 1);
       final edgeDist = math.min(t, 1.0 - t);
-      final hFade = (edgeDist / 0.18).clamp(0.28, 1.0);
+      final hFade = (edgeDist / 0.16).clamp(0.24, 1.0);
       final hash = ((i * 73 + row * 41 + seed) ^ (i * 17 + row * 7)) & 0xF;
       final useAccent = hash == 3 || hash == 11;
+      final useLight = hash == 5 || hash == 13;
       final level = switch (hash & 0x3) {
-        0 => dark ? 0.06 : 0.045,
-        1 => dark ? 0.13 : 0.095,
-        2 => dark ? 0.20 : 0.145,
-        _ => dark ? 0.26 : 0.19,
+        0 => dark ? 0.10 : 0.08,
+        1 => dark ? 0.20 : 0.16,
+        2 => dark ? 0.30 : 0.24,
+        _ => dark ? 0.38 : 0.30,
       };
-      colors.add((useAccent ? accentColor : baseColor).withValues(alpha: level * progress * hFade * vFade));
+      final tone = useLight
+          ? Colors.white
+          : useAccent
+          ? accentColor
+          : baseColor;
+      final alpha = (useLight ? (dark ? 0.14 : 0.42) : level) * progress * hFade * vFade;
+      colors.add(tone.withValues(alpha: alpha));
       stops.add(t);
     }
     colors.add(baseColor.withValues(alpha: 0.0));
@@ -142,6 +141,20 @@ void _paintFeatheredMosaic(
     stripPaint.shader = LinearGradient(colors: colors, stops: stops).createShader(strip);
     canvas.drawRect(strip, stripPaint);
   }
+
+  // 3. Soft frosted glass surface sheen (blurred so no sharp rect edge shows).
+  final sheenAlpha = (dark ? 0.08 : 0.24) * progress;
+  final sheenPaint = Paint()
+    ..shader = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        Colors.white.withValues(alpha: sheenAlpha),
+        Colors.white.withValues(alpha: 0.0),
+      ],
+    ).createShader(band)
+    ..maskFilter = _frostedGrainBlur;
+  canvas.drawRect(band, sheenPaint);
 }
 
 typedef _MaskedRange = ({int start, int end, int seed});
@@ -453,13 +466,9 @@ class _PrivacyTextState extends State<PrivacyText> with SingleTickerProviderStat
     final scheme = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
     final resolvedStyle = DefaultTextStyle.of(context).style.merge(widget.style);
-    final baseColor = resolvedStyle.color ?? scheme.onSurface;
-    final maskedTextColor = Color.lerp(
-      baseColor,
-      scheme.onSurfaceVariant,
-      0.55,
-    )!.withValues(alpha: (baseColor.a * 0.48).clamp(0.0, 1.0));
-    final maskedSpanStyle = _showStars ? resolvedStyle.copyWith(color: maskedTextColor) : resolvedStyle;
+    // Keep equal-length `*` spans for layout, wrapping, ellipsis and semantics, but hide their glyphs
+    // completely beneath the frosted mosaic so crisp characters never bleed through.
+    final maskedSpanStyle = _showStars ? resolvedStyle.copyWith(color: Colors.transparent) : resolvedStyle;
 
     final displayChildren = <TextSpan>[];
     final layoutChildren = <TextSpan>[];
@@ -725,6 +734,7 @@ class _PrivacyTextFormFieldState extends State<PrivacyTextFormField> {
       autocorrect: widget.autocorrect,
       obscureText: obscured,
       obscuringCharacter: '*',
+      style: obscured ? const TextStyle(color: Colors.transparent) : null,
       enableSuggestions: !obscured,
       decoration: decoration,
       validator: widget.validator,

@@ -98,11 +98,11 @@ class DockPanel extends StatefulWidget {
 class _DockPanelState extends State<DockPanel> with SingleTickerProviderStateMixin, PanelPresence {
   final _panelKey = GlobalKey();
   final _focus = FocusNode();
+  final _drag = PanelDragResize();
   // Pointer focus keeps the arrow keys working without leaving the divider highlighted after the drag.
   var _pointerFocus = false;
   late var _width = widget.initialWidth;
   var _height = WorkspaceSize.dockBottom;
-  double? _guide;
 
   // What a closing panel shows on its way out, as its owner may already have dropped it.
   late Widget _leaving = widget.panel;
@@ -116,11 +116,15 @@ class _DockPanelState extends State<DockPanel> with SingleTickerProviderStateMix
   void didUpdateWidget(DockPanel old) {
     super.didUpdateWidget(old);
     if (old.open) _leaving = old.panel;
-    if (widget.open != old.open) showPanel(widget.open);
+    if (widget.open != old.open) {
+      _drag.cancel();
+      showPanel(widget.open);
+    }
   }
 
   @override
   void dispose() {
+    _drag.dispose();
     _focus.dispose();
     super.dispose();
   }
@@ -146,8 +150,9 @@ class _DockPanelState extends State<DockPanel> with SingleTickerProviderStateMix
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final scheme = Theme.of(context).colorScheme;
-      final extent = _vertical ? _clamp(_height, constraints) : _width;
-      final overlay = !_vertical && constraints.maxWidth < _width + WorkspaceSize.terminalMin + WorkspaceSize.divider;
+      final (lo, hi) = _range(constraints);
+      final extent = _drag.extent ?? (_vertical ? _clamp(_height, constraints) : _width);
+      final overlay = !_vertical && constraints.maxWidth < extent + WorkspaceSize.terminalMin + WorkspaceSize.divider;
       final size = min(extent, _vertical ? constraints.maxHeight : constraints.maxWidth);
       final edge = switch (widget.side) {
         DockSide.left => AxisDirection.left,
@@ -157,30 +162,33 @@ class _DockPanelState extends State<DockPanel> with SingleTickerProviderStateMix
       final panel = KeyedSubtree(
         key: _panelKey,
         child: IgnorePointer(
-          ignoring: !widget.open,
+          ignoring: !widget.open || _drag.collapsed,
           child: Material(
             color: scheme.surface,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (widget.showHeader)
-                  SizedBox(
-                    height: WorkspaceSize.control,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        ...widget.actions,
-                        IconButton(
-                          tooltip: widget.closeLabel,
-                          onPressed: widget.onClose,
-                          icon: Icon(AppIcons.close, size: 16),
-                        ),
-                        const SizedBox(width: Space.xs),
-                      ],
+            child: PanelContentFade(
+              presence: panelProgress,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (widget.showHeader)
+                    SizedBox(
+                      height: WorkspaceSize.control,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          ...widget.actions,
+                          IconButton(
+                            tooltip: widget.closeLabel,
+                            onPressed: widget.onClose,
+                            icon: Icon(AppIcons.close, size: 16),
+                          ),
+                          const SizedBox(width: Space.xs),
+                        ],
+                      ),
                     ),
-                  ),
-                Expanded(child: widget.open ? widget.panel : _leaving),
-              ],
+                  Expanded(child: widget.open ? widget.panel : _leaving),
+                ],
+              ),
             ),
           ),
         ),
@@ -224,11 +232,11 @@ class _DockPanelState extends State<DockPanel> with SingleTickerProviderStateMix
         DockSide.bottom => -d.delta.dy,
       };
       final grab = WorkspaceSize.dividerGrab;
-      Positioned place({required double offset, required double thickness, required Widget child}) =>
+      Positioned place({Key? key, required double offset, required double thickness, required Widget child}) =>
           switch (widget.side) {
-            DockSide.left => Positioned(top: 0, bottom: 0, left: offset, width: thickness, child: child),
-            DockSide.right => Positioned(top: 0, bottom: 0, right: offset, width: thickness, child: child),
-            DockSide.bottom => Positioned(left: 0, right: 0, bottom: offset, height: thickness, child: child),
+            DockSide.left => Positioned(key: key, top: 0, bottom: 0, left: offset, width: thickness, child: child),
+            DockSide.right => Positioned(key: key, top: 0, bottom: 0, right: offset, width: thickness, child: child),
+            DockSide.bottom => Positioned(key: key, left: 0, right: 0, bottom: offset, height: thickness, child: child),
           };
       return Stack(
         fit: StackFit.expand,
@@ -245,10 +253,11 @@ class _DockPanelState extends State<DockPanel> with SingleTickerProviderStateMix
                 semanticsLabel: widget.closeLabel,
               ),
             ),
-          if (shown) place(offset: 0, thickness: slot, child: sliding),
-          if (widget.open && settled)
+          if (shown) place(key: const ValueKey('dock-panel'), offset: 0, thickness: slot, child: sliding),
+          if (_drag.active || (widget.open && settled))
             place(
-              offset: size - grab / 2,
+              key: const ValueKey('dock-resize-handle'),
+              offset: _drag.collapsed ? 0 : size - grab / 2,
               thickness: grab,
               child: Semantics(
                 label: widget.resizeLabel,
@@ -283,30 +292,35 @@ class _DockPanelState extends State<DockPanel> with SingleTickerProviderStateMix
                       onDoubleTap: () =>
                           _resize(_vertical ? WorkspaceSize.dockBottom : widget.initialWidth, constraints),
                       onPanStart: (_) {
-                        setState(() => _pointerFocus = true);
+                        setState(() {
+                          _pointerFocus = true;
+                          _drag.start(extent);
+                        });
                         _focus.requestFocus();
-                        setState(() => _guide = extent);
                       },
-                      onPanUpdate: (d) => setState(() => _guide = _clamp(_guide! + drag(d), constraints)),
+                      onPanUpdate: (d) => setState(() {
+                        final transition = _drag.update(delta: drag(d), min: lo, max: hi, canCollapse: true);
+                        if (transition != null) showPanel(transition, drag: true);
+                      }),
                       onPanEnd: (_) {
-                        final next = _guide!;
-                        _guide = null;
-                        _resize(next, constraints);
+                        final result = _drag.end();
+                        if (result.collapsed) {
+                          setState(() {});
+                          widget.onClose();
+                        } else {
+                          _resize(result.extent, constraints);
+                        }
                       },
-                      onPanCancel: () => setState(() => _guide = null),
-                      child: _guide != null || (_focus.hasFocus && !_pointerFocus)
+                      onPanCancel: () => setState(() {
+                        if (_drag.cancel()) showPanel(true, drag: true);
+                      }),
+                      child: (_drag.active && !_drag.collapsed) || (_focus.hasFocus && !_pointerFocus)
                           ? ColoredBox(color: scheme.primary.withValues(alpha: .3))
                           : const SizedBox.expand(),
                     ),
                   ),
                 ),
               ),
-            ),
-          if (widget.open && _guide != null)
-            place(
-              offset: _guide!,
-              thickness: 2,
-              child: IgnorePointer(child: ColoredBox(color: scheme.primary)),
             ),
         ],
       );

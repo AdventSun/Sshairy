@@ -377,6 +377,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
     child: SingleChildScrollView(
       controller: _tabScroll,
       scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 2),
       child: Row(
         children: [
           for (final tab in state.tabs)
@@ -720,7 +721,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
     // On macOS the bar spans the window and [leading] leaves the native traffic lights room at its start.
     Widget titleBar(double leading) => Container(
       height: WorkspaceSize.titleBar,
-      padding: EdgeInsets.fromLTRB(leading > 0 ? 0 : Space.xs, Space.xs, 0, Space.xs),
+      padding: EdgeInsets.fromLTRB(leading > 0 ? 0 : Space.xs, 0, 0, 0),
       color: scheme.surfaceContainerLow,
       child: Row(
         children: [
@@ -902,6 +903,7 @@ class _WorkspacePageState extends ConsumerState<WorkspacePage> {
                 width: navigationWidth,
                 resizeLabel: l.resizeNavigation,
                 onResize: (width) => _setNavigation(width: width),
+                onExpandedChanged: (expanded) => _setNavigation(expanded: expanded),
                 navigation: _buildNavigation(
                   context,
                   l: l,
@@ -1256,9 +1258,9 @@ class _TabState extends ConsumerState<_Tab> {
     final tokens = StyleTokens.of(context);
     final raised = selected && tokens.layered;
     final tabRadius = tokens.glass ? Radii.pill : Radii.control;
-    Widget raise(Widget child) => raised ? RaisedSurface(radius: tabRadius, child: child) : child;
+    Widget raise(Widget child) => raised ? RaisedSurface(radius: tabRadius, lift: .22, child: child) : child;
     return Padding(
-      padding: const EdgeInsets.only(right: Space.xs),
+      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: Space.xs),
       child: Center(
         child: MouseRegion(
           onEnter: (_) => setState(() => _hovered = true),

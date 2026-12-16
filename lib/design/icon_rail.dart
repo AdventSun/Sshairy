@@ -50,12 +50,15 @@ class IconRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final motion = context.dependOnInheritedWidgetOfExactType<_NavigationAnimation>()?.progress;
-    if (motion == null) return _build(context, expanded ? 1 : 0);
-    return AnimatedBuilder(animation: motion, builder: (context, _) => _build(context, motion.value));
+    final anim = context.dependOnInheritedWidgetOfExactType<_NavigationAnimation>();
+    if (anim == null) return _build(context, expanded ? 1 : 0, width);
+    return AnimatedBuilder(
+      animation: anim.progress,
+      builder: (context, _) => _build(context, anim.progress.value, anim.width),
+    );
   }
 
-  Widget _build(BuildContext context, double t) {
+  Widget _build(BuildContext context, double t, double width) {
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
       width: WorkspaceSize.rail + (width - WorkspaceSize.rail) * t,
@@ -251,9 +254,11 @@ class _RailButton extends StatelessWidget {
   }
 }
 
-/// The navigation column, its divider and the page. While expanded, the divider resizes the column the way the dock
-/// panel resizes: a guide while dragging, committed on release; double-click restores the default; arrow keys and
-/// semantic increase/decrease step it.
+/// The navigation column, its divider and the page. While expanded, the divider resizes the column live and
+/// commits on release; when [onExpandedChanged] is provided, dragging past halfway between
+/// [WorkspaceSize.navigationMin] and [WorkspaceSize.rail] collapses it to the icon rail (pulling back past the
+/// minimum before release expands it again). Double-click restores the default; arrow keys and semantic
+/// increase/decrease step it.
 class NavigationFrame extends StatefulWidget {
   const NavigationFrame({
     super.key,
@@ -263,12 +268,14 @@ class NavigationFrame extends StatefulWidget {
     required this.width,
     required this.onResize,
     required this.resizeLabel,
+    this.onExpandedChanged,
   });
 
   final Widget navigation, child;
   final bool expanded;
   final double width;
   final ValueChanged<double> onResize;
+  final ValueChanged<bool>? onExpandedChanged;
   final String resizeLabel;
 
   static double clampWidth(double width) =>
@@ -279,19 +286,20 @@ class NavigationFrame extends StatefulWidget {
 }
 
 class _NavigationAnimation extends InheritedWidget {
-  const _NavigationAnimation({required this.progress, required super.child});
+  const _NavigationAnimation({required this.progress, required this.width, required super.child});
 
   final Animation<double> progress;
+  final double width;
 
   @override
-  bool updateShouldNotify(_NavigationAnimation old) => progress != old.progress;
+  bool updateShouldNotify(_NavigationAnimation old) => progress != old.progress || width != old.width;
 }
 
 class _NavigationFrameState extends State<NavigationFrame> with SingleTickerProviderStateMixin, PanelPresence {
   final _focus = FocusNode();
+  final _drag = PanelDragResize();
   // Pointer focus keeps the arrow keys working without leaving the divider highlighted after the drag.
   var _pointerFocus = false;
-  double? _guide;
 
   @override
   bool get initiallyOpen => widget.expanded;
@@ -299,12 +307,14 @@ class _NavigationFrameState extends State<NavigationFrame> with SingleTickerProv
   @override
   void didUpdateWidget(NavigationFrame old) {
     super.didUpdateWidget(old);
-    if (widget.expanded != old.expanded) showPanel(widget.expanded);
-    if (!widget.expanded) _guide = null;
+    if (widget.expanded == old.expanded) return;
+    _drag.cancel();
+    showPanel(widget.expanded);
   }
 
   @override
   void dispose() {
+    _drag.dispose();
     _focus.dispose();
     super.dispose();
   }
@@ -314,7 +324,7 @@ class _NavigationFrameState extends State<NavigationFrame> with SingleTickerProv
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final width = widget.width;
+    final width = _drag.extent ?? widget.width;
     const grab = WorkspaceSize.dividerGrab, step = Space.xl;
     return Stack(
       fit: StackFit.expand,
@@ -328,7 +338,7 @@ class _NavigationFrameState extends State<NavigationFrame> with SingleTickerProv
         ),
         AnimatedBuilder(
           animation: panelProgress,
-          child: _NavigationAnimation(progress: panelProgress, child: widget.navigation),
+          child: _NavigationAnimation(progress: panelProgress, width: width, child: widget.navigation),
           builder: (context, child) => Positioned(
             top: 0,
             bottom: 0,
@@ -343,11 +353,12 @@ class _NavigationFrameState extends State<NavigationFrame> with SingleTickerProv
             ),
           ),
         ),
-        if (widget.expanded && settled)
+        if (_drag.active || (widget.expanded && settled))
           Positioned(
+            key: const ValueKey('navigation-resize-handle'),
             top: 0,
             bottom: 0,
-            left: width + WorkspaceSize.divider / 2 - grab / 2,
+            left: (_drag.collapsed ? WorkspaceSize.rail : width) + WorkspaceSize.divider / 2 - grab / 2,
             width: grab,
             child: Semantics(
               label: widget.resizeLabel,
@@ -381,32 +392,41 @@ class _NavigationFrameState extends State<NavigationFrame> with SingleTickerProv
                     },
                     onDoubleTap: () => _resize(WorkspaceSize.navigationExpanded),
                     onPanStart: (_) {
-                      setState(() => _pointerFocus = true);
+                      setState(() {
+                        _pointerFocus = true;
+                        _drag.start(width);
+                      });
                       _focus.requestFocus();
-                      setState(() => _guide = width);
                     },
-                    onPanUpdate: (d) => setState(() => _guide = NavigationFrame.clampWidth(_guide! + d.delta.dx)),
+                    onPanUpdate: (d) => setState(() {
+                      final transition = _drag.update(
+                        delta: d.delta.dx,
+                        min: WorkspaceSize.navigationMin,
+                        max: WorkspaceSize.navigationMax,
+                        closed: WorkspaceSize.rail,
+                        canCollapse: widget.onExpandedChanged != null,
+                      );
+                      if (transition != null) showPanel(transition, drag: true);
+                    }),
                     onPanEnd: (_) {
-                      final next = _guide!;
-                      setState(() => _guide = null);
-                      _resize(next);
+                      final result = _drag.end();
+                      setState(() {});
+                      if (result.collapsed) {
+                        widget.onExpandedChanged?.call(false);
+                      } else {
+                        _resize(result.extent);
+                      }
                     },
-                    onPanCancel: () => setState(() => _guide = null),
-                    child: _guide != null || (_focus.hasFocus && !_pointerFocus)
+                    onPanCancel: () => setState(() {
+                      if (_drag.cancel()) showPanel(true, drag: true);
+                    }),
+                    child: (_drag.active && !_drag.collapsed) || (_focus.hasFocus && !_pointerFocus)
                         ? ColoredBox(color: scheme.primary.withValues(alpha: .3))
                         : const SizedBox.expand(),
                   ),
                 ),
               ),
             ),
-          ),
-        if (widget.expanded && _guide != null)
-          Positioned(
-            top: 0,
-            bottom: 0,
-            left: _guide,
-            width: 2,
-            child: IgnorePointer(child: ColoredBox(color: scheme.primary)),
           ),
       ],
     );
